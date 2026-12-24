@@ -1,0 +1,17 @@
+[package]
+name = "linum-parser"
+description = "Streaming CommonMark + GFM parser producing flat virtualized render blocks for Linum MD"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+linum-core.workspace = true
+pulldown-cmark.workspace = true
+
+[lints]
+workspace = true

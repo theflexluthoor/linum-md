@@ -1,0 +1,23 @@
+[package]
+name = "linum-jni"
+description = "Minimal panic-safe JNI boundary exposing Linum MD Rust crates to Android"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+name = "linum_jni"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni.workspace = true
+linum-core.workspace = true
+linum-highlight.workspace = true
+linum-parser.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "linum-core"
+description = "Core Rope document buffer, UTF-8/UTF-16 indexing, and text operations for Linum MD"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+ropey.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
