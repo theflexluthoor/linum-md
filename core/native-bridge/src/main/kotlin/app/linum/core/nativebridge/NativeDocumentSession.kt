@@ -1,0 +1,85 @@
+package app.linum.core.nativebridge
+
+import app.linum.core.model.DocumentId
+import app.linum.core.model.DocumentSession
+import app.linum.core.model.DocumentStatus
+import app.linum.core.model.EditOutcome
+import app.linum.core.model.SearchMatch
+import app.linum.core.model.SearchOptions
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
+
+/**
+ * Thread-safe, lifecycle-guarded wrapper around a native Rust `DocumentId` handle.
+ *
+ * Operations acquire a shared read lock while [close] acquires an exclusive write lock,
+ * eliminating TOCTOU races between in-flight background queries and session teardown.
+ * Calling [close] is idempotent; subsequent calls fail fast with [IllegalStateException].
+ */
+class NativeDocumentSession internal constructor(override val id: DocumentId) : DocumentSession {
+
+    private val lifecycleLock = ReentrantReadWriteLock()
+    private var closed: Boolean = false
+
+    private inline fun <T> withOpenHandle(block: () -> T): T = lifecycleLock.read {
+        check(!closed) { "Document session ${id.rawValue} is already closed" }
+        block()
+    }
+
+    override fun status(): DocumentStatus = withOpenHandle {
+        LinumNativeBridge.documentStatus(id)
+    }
+
+    override fun readLines(startLine: Int, count: Int): List<String> = withOpenHandle {
+        LinumNativeBridge.readLines(id, startLine, count)
+    }
+
+    override fun readFullText(): String = withOpenHandle {
+        LinumNativeBridge.readFullText(id)
+    }
+
+    override fun editUtf16(startUtf16: Int, endUtf16: Int, replacement: String, allowCoalesce: Boolean): EditOutcome =
+        withOpenHandle {
+            LinumNativeBridge.applyEditUtf16(
+                docId = id,
+                startUtf16 = startUtf16,
+                endUtf16 = endUtf16,
+                replacement = replacement,
+                allowCoalesce = allowCoalesce
+            )
+        }
+
+    override fun breakUndoCoalescing() = withOpenHandle {
+        LinumNativeBridge.breakUndoCoalescing(id)
+    }
+
+    override fun undo(): EditOutcome? = withOpenHandle {
+        LinumNativeBridge.undo(id)
+    }
+
+    override fun redo(): EditOutcome? = withOpenHandle {
+        LinumNativeBridge.redo(id)
+    }
+
+    override fun search(query: String, options: SearchOptions): List<SearchMatch> = withOpenHandle {
+        LinumNativeBridge.search(id, query, options)
+    }
+
+    /**
+     * Tokenizes a single line directly from the Rust `DocumentStore` without copying it
+     * across JNI into Kotlin first.
+     */
+    fun highlightLine(lineIndex: Int): List<HighlightSpan> = withOpenHandle {
+        LinumNativeBridge.highlightDocumentLine(id, lineIndex)
+    }
+
+    override fun close() {
+        lifecycleLock.write {
+            if (!closed) {
+                closed = true
+                LinumNativeBridge.closeDocument(id)
+            }
+        }
+    }
+}
