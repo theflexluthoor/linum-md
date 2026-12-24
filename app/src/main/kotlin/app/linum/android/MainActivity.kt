@@ -74,10 +74,13 @@ class MainActivity : AppCompatActivity() {
         binding.engineStatusText.text = try {
             val version = LinumNativeBridge.engineVersion()
             val summary = LinumNativeBridge.summarizeDocument(sample)
+            val lineCount = LinumNativeBridge.openSession(sample).use { session ->
+                session.status().lineCount
+            }
             getString(
                 R.string.engine_status_template,
                 version,
-                summary.lineCount,
+                lineCount,
                 summary.blockCount
             )
         } catch (_: UnsatisfiedLinkError) {
