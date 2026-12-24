@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Single-pass, event-driven CommonMark + GFM parser (`linum-parser`) with inline UTF-16 styles, nested lists/tasklists, blockquotes, fenced code languages, structured tables, TOC extraction, and `LNMB` v1 flat binary JNI wire codec + Kotlin decoder.
 - Thread-safe `DocumentStore`, bounded Undo/Redo history with word coalescing, linear-time Unicode KMP search (`O(n + m)`), and `NativeDocumentSession` JNI bridge (`linum-core`, `linum-jni`, `:core:model`, `:core:native-bridge`).
 - Enterprise multi-module Android workspace (`app`, `core:*`, `feature:*`, `build-logic`) targeting Gradle 9.3.1 & AGP 9.1.1.
 - Rust multi-crate Cargo workspace (`linum-core`, `linum-parser`, `linum-highlight`, `linum-jni`) with strict Clippy lints, `cargo-deny` policy, and `cargo-ndk` Gradle integration.
