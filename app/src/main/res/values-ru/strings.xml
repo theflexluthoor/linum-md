@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">Linum MD</string>
+  <string name="mode_read">Чтение</string>
+  <string name="mode_edit">Правка</string>
+  <string name="mode_read_hint">Режим чтения защищает документ от случайных нажатий. Далее добавим виртуальный ридер и зум щипком.</string>
+  <string name="mode_edit_hint">Режим правки делит общий Rust Rope-буфер для мгновенного переключения без перезагрузки файла.</string>
+  <string name="bootstrap_sample_markdown"># Linum MD\n\nСпокойный локальный Markdown-редактор и читалка.</string>
+  <string name="engine_status_template">Ядро Rust v%1$s  |  строк: %2$d  |  блоков: %3$d</string>
+  <string name="engine_load_error">Нативное ядро Rust недоступно для ABI этого устройства.</string>
+</resources>

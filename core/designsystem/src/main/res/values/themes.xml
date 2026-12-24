@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <style name="Theme.Linum" parent="Theme.Material3.DayNight.NoActionBar">
+    <!-- App Chrome (Linum Noble Sage Linen / Deep Pine) -->
+    <item name="colorPrimary">@color/linum_primary</item>
+    <item name="colorOnPrimary">@color/linum_on_primary</item>
+    <item name="colorPrimaryContainer">@color/linum_primary_container</item>
+    <item name="colorOnPrimaryContainer">@color/linum_on_primary_container</item>
+
+    <item name="colorSecondary">@color/linum_secondary</item>
+    <item name="colorOnSecondary">@color/linum_on_secondary</item>
+    <item name="colorSecondaryContainer">@color/linum_secondary_container</item>
+    <item name="colorOnSecondaryContainer">@color/linum_on_secondary_container</item>
+
+    <item name="android:colorBackground">@color/linum_surface</item>
+    <item name="colorSurface">@color/linum_surface</item>
+    <item name="colorSurfaceContainer">@color/linum_surface_container</item>
+    <item name="colorSurfaceContainerHigh">@color/linum_surface_container_high</item>
+    <item name="colorOnSurface">@color/linum_on_surface</item>
+    <item name="colorOnSurfaceVariant">@color/linum_on_surface_variant</item>
+
+    <item name="colorOutline">@color/linum_outline</item>
+    <item name="colorOutlineVariant">@color/linum_outline_variant</item>
+
+    <item name="colorError">@color/linum_error</item>
+    <item name="colorOnError">@color/linum_on_error</item>
+
+    <item name="android:windowBackground">@color/linum_surface</item>
+
+    <!-- Document Canvas (strict standard paper / AMOLED black) -->
+    <item name="linumDocBackground">@color/linum_doc_background</item>
+    <item name="linumDocText">@color/linum_doc_text</item>
+    <item name="linumDocTextSecondary">@color/linum_doc_text_secondary</item>
+    <item name="linumDocCodeBackground">@color/linum_doc_code_background</item>
+    <item name="linumDocDivider">@color/linum_doc_divider</item>
+  </style>
+</resources>

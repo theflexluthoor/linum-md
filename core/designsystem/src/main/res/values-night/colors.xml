@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Linum Night Chrome: "Deep Pine" (noble dark forest green, zero murky swamp olive) -->
+  <color name="linum_surface">#101714</color>
+  <color name="linum_surface_container">#16221C</color>
+  <color name="linum_surface_container_high">#1E2E26</color>
+
+  <color name="linum_primary">#8FB89D</color>
+  <color name="linum_on_primary">#0E1F16</color>
+  <color name="linum_primary_container">#253D30</color>
+  <color name="linum_on_primary_container">#DCECE2</color>
+
+  <color name="linum_secondary">#9AB0A2</color>
+  <color name="linum_on_secondary">#16241C</color>
+  <color name="linum_secondary_container">#24352C</color>
+  <color name="linum_on_secondary_container">#D8E5DD</color>
+
+  <color name="linum_on_surface">#ECF2EE</color>
+  <color name="linum_on_surface_variant">#99ACA0</color>
+  <color name="linum_outline">#5E7366</color>
+  <color name="linum_outline_variant">#27382F</color>
+
+  <color name="linum_error">#E0867B</color>
+  <color name="linum_on_error">#3D1410</color>
+
+  <!-- Linum Night Document Canvas: strict AMOLED black background & pure white ink -->
+  <color name="linum_doc_background">#000000</color>
+  <color name="linum_doc_text">#FFFFFF</color>
+  <color name="linum_doc_text_secondary">#B3B3B3</color>
+  <color name="linum_doc_code_background">#111513</color>
+  <color name="linum_doc_divider">#262626</color>
+</resources>

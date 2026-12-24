@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <dimen name="linum_page_horizontal_padding">20dp</dimen>
+  <dimen name="linum_page_max_width">680dp</dimen>
+  <dimen name="linum_card_radius">14dp</dimen>
+  <dimen name="linum_pill_radius">999dp</dimen>
+  <dimen name="linum_hairline">1dp</dimen>
+  <dimen name="linum_body_text_size">16sp</dimen>
+</resources>

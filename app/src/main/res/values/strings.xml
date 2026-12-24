@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">Linum MD</string>
+  <string name="mode_read">Reading</string>
+  <string name="mode_edit">Editing</string>
+  <string name="mode_read_hint">Read-only mode protects against accidental taps while scrolling. Pinch to zoom coming next.</string>
+  <string name="mode_edit_hint">Editing mode shares the live Rust Rope buffer for instant Read-Edit switching.</string>
+  <string name="bootstrap_sample_markdown"># Linum MD\n\nCalm, local-first Markdown reader and editor.</string>
+  <string name="engine_status_template">Rust Core v%1$s  |  %2$d lines  |  %3$d blocks</string>
+  <string name="engine_load_error">Native Rust core unavailable for this device ABI.</string>
+</resources>

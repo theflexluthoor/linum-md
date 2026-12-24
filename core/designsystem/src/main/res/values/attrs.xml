@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Semantic document canvas attributes (separate from Linum app chrome) -->
+  <attr name="linumDocBackground" format="color" />
+  <attr name="linumDocText" format="color" />
+  <attr name="linumDocTextSecondary" format="color" />
+  <attr name="linumDocCodeBackground" format="color" />
+  <attr name="linumDocDivider" format="color" />
+</resources>

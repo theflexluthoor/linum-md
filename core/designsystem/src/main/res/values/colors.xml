@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Linum Day Chrome: "Noble Sage Linen" (calm botanical linen-sage, zero peach/flesh tint) -->
+  <color name="linum_surface">#F2F4EE</color>
+  <color name="linum_surface_container">#E6EBE0</color>
+  <color name="linum_surface_container_high">#D9E0D1</color>
+
+  <color name="linum_primary">#475D43</color>
+  <color name="linum_on_primary">#FFFFFF</color>
+  <color name="linum_primary_container">#CEDAC8</color>
+  <color name="linum_on_primary_container">#1D2B1B</color>
+
+  <color name="linum_secondary">#626E5E</color>
+  <color name="linum_on_secondary">#FFFFFF</color>
+  <color name="linum_secondary_container">#DFE5DA</color>
+  <color name="linum_on_secondary_container">#232B21</color>
+
+  <color name="linum_on_surface">#1C211B</color>
+  <color name="linum_on_surface_variant">#4E564B</color>
+  <color name="linum_outline">#7A8475</color>
+  <color name="linum_outline_variant">#C8D0C0</color>
+
+  <color name="linum_error">#A6443A</color>
+  <color name="linum_on_error">#FFFFFF</color>
+
+  <!-- Linum Day Document Canvas: strict standard paper for reading & PDF export -->
+  <color name="linum_doc_background">#FFFFFF</color>
+  <color name="linum_doc_text">#000000</color>
+  <color name="linum_doc_text_secondary">#4A4A4A</color>
+  <color name="linum_doc_code_background">#F4F6F2</color>
+  <color name="linum_doc_divider">#E0E0E0</color>
+</resources>
