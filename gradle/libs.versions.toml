@@ -1,0 +1,53 @@
+[versions]
+agp = "9.1.1"
+kotlin = "2.3.0"
+spotless = "8.12.0"
+
+compileSdk = "35"
+minSdk = "26"
+targetSdk = "35"
+buildTools = "36.0.0"
+ndk = "30.0.16248370"
+
+kotlinxCoroutines = "1.10.2"
+androidxCore = "1.16.0"
+androidxAppcompat = "1.7.0"
+androidxActivity = "1.10.1"
+androidxRecyclerView = "1.4.0"
+androidxLifecycle = "2.9.0"
+material = "1.12.0"
+
+junit = "4.13.2"
+
+[libraries]
+# Build-logic plugin artifacts
+android-gradlePlugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
+kotlin-gradlePlugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
+
+# Kotlin & Coroutines
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinxCoroutines" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinxCoroutines" }
+
+# AndroidX & Material (lean native Views stack - zero WebView, zero Compose overhead)
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
+androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "androidxAppcompat" }
+androidx-activity-ktx = { module = "androidx.activity:activity-ktx", version.ref = "androidxActivity" }
+androidx-recyclerview = { module = "androidx.recyclerview:recyclerview", version.ref = "androidxRecyclerView" }
+androidx-lifecycle-runtime-ktx = { module = "androidx.lifecycle:lifecycle-runtime-ktx", version.ref = "androidxLifecycle" }
+material = { module = "com.google.android.material:material", version.ref = "material" }
+
+# Testing
+junit = { module = "junit:junit", version.ref = "junit" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
+
+# Internal enterprise convention plugins (provided by build-logic)
+linum-android-application = { id = "linum.android.application" }
+linum-android-library = { id = "linum.android.library" }
+linum-kotlin-jvm = { id = "linum.kotlin.jvm" }
+linum-rust-android = { id = "linum.rust.android" }
