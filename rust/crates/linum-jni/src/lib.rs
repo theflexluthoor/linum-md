@@ -1,17 +1,40 @@
 //! Minimal, panic-safe JNI entrypoint for **Linum MD**.
 //!
 //! All pure business logic lives in `linum-core`, `linum-parser`, and `linum-highlight`
-//! under `#![forbid(unsafe_code)]`. This crate contains only the FFI boundary and
-//! flat-buffer marshaling.
+//! under `#![forbid(unsafe_code)]`. This crate contains only the FFI boundary,
+//! global `DocumentStore` registry, and flat-buffer marshaling.
 
 #![allow(unsafe_code)]
 
-use jni::EnvUnowned;
+use std::sync::OnceLock;
+
 use jni::errors::ThrowRuntimeExAndDefault;
-use jni::objects::{JClass, JIntArray, JString};
-use linum_core::{Document, DocumentId};
+use jni::objects::{JClass, JIntArray, JLongArray, JObjectArray, JString};
+use jni::strings::JNIString;
+use jni::sys::{jboolean, jint, jlong};
+use jni::{Env, EnvUnowned, jni_str};
+use linum_core::{
+    Document, DocumentError, DocumentId, DocumentMetrics, DocumentStore, EditOutcome,
+    SearchOptions, encode_flat_matches,
+};
 use linum_highlight::{encode_flat_spans, highlight_line};
 use linum_parser::parse_document;
+
+/// Upper bound on lines returned per single viewport JNI call (OOM guard).
+const MAX_JNI_VIEWPORT_LINES: usize = 2_048;
+
+/// Upper bound on matches returned per single search JNI call (OOM guard).
+const MAX_JNI_SEARCH_MATCHES: usize = 50_000;
+
+/// Number of `JString` entries populated per JNI local frame batch in `nativeReadLines`.
+const LINES_LOCAL_FRAME_BATCH: usize = 64;
+
+/// Process-wide thread-safe registry of live open documents shared by Reader and Editor views.
+static DOCUMENT_STORE: OnceLock<DocumentStore> = OnceLock::new();
+
+fn global_store() -> &'static DocumentStore {
+    DOCUMENT_STORE.get_or_init(DocumentStore::new)
+}
 
 /// Returns the semantic version of the compiled Rust core engine.
 pub fn engine_version() -> &'static str {
@@ -36,6 +59,119 @@ pub fn summarize_document_flat(markdown: &str) -> [i32; 4] {
 /// Tokenizes a single Markdown line into flat `[start_utf16, end_utf16, token_kind, ...]` triples.
 pub fn highlight_line_flat(line: &str) -> Vec<i32> {
     encode_flat_spans(&highlight_line(line))
+}
+
+/// Encodes document status into a 7-element flat `i64` payload:
+/// `[line_count, utf8_bytes, utf16_units, char_count, revision, can_undo, can_redo]`.
+pub fn encode_status_flat(
+    metrics: DocumentMetrics,
+    revision: u64,
+    can_undo: bool,
+    can_redo: bool,
+) -> [i64; 7] {
+    [
+        usize_to_i64(metrics.line_count),
+        usize_to_i64(metrics.utf8_bytes),
+        usize_to_i64(metrics.utf16_units),
+        usize_to_i64(metrics.char_count),
+        u64_to_i64(revision),
+        i64::from(can_undo),
+        i64::from(can_redo),
+    ]
+}
+
+/// Encodes an [`EditOutcome`] into a 4-element flat `i64` payload:
+/// `[revision, cursor_utf16, can_undo, can_redo]`.
+pub fn encode_edit_outcome_flat(outcome: EditOutcome) -> [i64; 4] {
+    [
+        u64_to_i64(outcome.revision),
+        usize_to_i64(outcome.cursor_utf16),
+        i64::from(outcome.can_undo),
+        i64::from(outcome.can_redo),
+    ]
+}
+
+/// Encodes an optional Undo/Redo [`EditOutcome`] into a 5-element flat `i64` payload:
+/// `[applied (0|1), revision, cursor_utf16, can_undo, can_redo]`.
+pub fn encode_undo_redo_flat(outcome: Option<EditOutcome>) -> [i64; 5] {
+    match outcome {
+        Some(value) => [
+            1,
+            u64_to_i64(value.revision),
+            usize_to_i64(value.cursor_utf16),
+            i64::from(value.can_undo),
+            i64::from(value.can_redo),
+        ],
+        None => [0, 0, 0, 0, 0],
+    }
+}
+
+fn usize_to_i64(value: usize) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+fn u64_to_i64(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+fn parse_doc_id(env: &mut Env<'_>, raw_id: jlong) -> jni::errors::Result<DocumentId> {
+    if raw_id <= 0 {
+        let _ = env.throw_new(
+            jni_str!("java/lang/IllegalArgumentException"),
+            JNIString::new(format!("invalid document handle: {raw_id}")),
+        );
+        return Err(jni::errors::Error::JavaException);
+    }
+    Ok(DocumentId(u64::try_from(raw_id).unwrap_or(0)))
+}
+
+fn parse_non_negative_usize(
+    env: &mut Env<'_>,
+    name: &str,
+    value: jint,
+) -> jni::errors::Result<usize> {
+    usize::try_from(value).map_err(|_| {
+        let _ = env.throw_new(
+            jni_str!("java/lang/IllegalArgumentException"),
+            JNIString::new(format!("{name} must be non-negative, got {value}")),
+        );
+        jni::errors::Error::JavaException
+    })
+}
+
+fn fail_with_doc_error(env: &mut Env<'_>, err: &DocumentError) -> jni::errors::Error {
+    let class = match err {
+        DocumentError::StorePoisoned | DocumentError::DocumentNotFound { .. } => {
+            jni_str!("java/lang/IllegalStateException")
+        }
+        DocumentError::InvalidUtf16Range { .. }
+        | DocumentError::InvalidUtf16Boundary { .. }
+        | DocumentError::LineOutOfBounds { .. } => jni_str!("java/lang/IllegalArgumentException"),
+    };
+    let _ = env.throw_new(class, JNIString::new(err.to_string()));
+    jni::errors::Error::JavaException
+}
+
+fn to_jlong_array<'local>(
+    env: &mut Env<'local>,
+    values: &[i64],
+) -> jni::errors::Result<JLongArray<'local>> {
+    let out = env.new_long_array(values.len())?;
+    if !values.is_empty() {
+        out.set_region(env, 0, values)?;
+    }
+    Ok(out)
+}
+
+fn to_jint_array<'local>(
+    env: &mut Env<'local>,
+    values: &[i32],
+) -> jni::errors::Result<JIntArray<'local>> {
+    let out = env.new_int_array(values.len())?;
+    if !values.is_empty() {
+        out.set_region(env, 0, values)?;
+    }
+    Ok(out)
 }
 
 /// JNI binding for `app.linum.core.nativebridge.LinumNativeBridge.nativeEngineVersion()`.
@@ -64,9 +200,7 @@ pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_native
         .with_env(|env| -> jni::errors::Result<JIntArray<'local>> {
             let text = markdown.try_to_string(env)?;
             let stats = summarize_document_flat(&text);
-            let out = env.new_int_array(stats.len())?;
-            out.set_region(env, 0, &stats)?;
-            Ok(out)
+            to_jint_array(env, &stats)
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -84,11 +218,274 @@ pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_native
         .with_env(|env| -> jni::errors::Result<JIntArray<'local>> {
             let text = line.try_to_string(env)?;
             let flat = highlight_line_flat(&text);
-            let out = env.new_int_array(flat.len())?;
-            if !flat.is_empty() {
-                out.set_region(env, 0, &flat)?;
-            }
-            Ok(out)
+            to_jint_array(env, &flat)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// JNI binding for `app.linum.core.nativebridge.LinumNativeBridge.nativeOpenDocument(String)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_nativeOpenDocument<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    markdown: JString<'local>,
+) -> jlong {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<jlong> {
+            let text = markdown.try_to_string(env)?;
+            let id = global_store()
+                .open(&text)
+                .map_err(|err| fail_with_doc_error(env, &err))?;
+            Ok(u64_to_i64(id.0))
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// JNI binding for `app.linum.core.nativebridge.LinumNativeBridge.nativeCloseDocument(long)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_nativeCloseDocument<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    doc_id: jlong,
+) -> jboolean {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<jboolean> {
+            let id = parse_doc_id(env, doc_id)?;
+            let closed = global_store()
+                .close(id)
+                .map_err(|err| fail_with_doc_error(env, &err))?;
+            Ok(closed)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// JNI binding for `app.linum.core.nativebridge.LinumNativeBridge.nativeDocumentStatus(long)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_nativeDocumentStatus<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    doc_id: jlong,
+) -> JLongArray<'local> {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<JLongArray<'local>> {
+            let id = parse_doc_id(env, doc_id)?;
+            let (metrics, revision, can_undo, can_redo) = global_store()
+                .snapshot_status(id)
+                .map_err(|err| fail_with_doc_error(env, &err))?;
+            let flat = encode_status_flat(metrics, revision, can_undo, can_redo);
+            to_jlong_array(env, &flat)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// JNI binding for `app.linum.core.nativebridge.LinumNativeBridge.nativeReadLines(long, int, int)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_nativeReadLines<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    doc_id: jlong,
+    start_line: jint,
+    count: jint,
+) -> JObjectArray<'local, JString<'local>> {
+    unowned_env
+        .with_env(
+            |env| -> jni::errors::Result<JObjectArray<'local, JString<'local>>> {
+                let id = parse_doc_id(env, doc_id)?;
+                let start = parse_non_negative_usize(env, "startLine", start_line)?;
+                let limit =
+                    parse_non_negative_usize(env, "count", count)?.min(MAX_JNI_VIEWPORT_LINES);
+                let lines = global_store()
+                    .read_lines_range(id, start, limit)
+                    .map_err(|err| fail_with_doc_error(env, &err))?;
+
+                let empty = JString::from_str(env, "")?;
+                let array = JObjectArray::<JString<'local>>::new(env, lines.len(), &empty)?;
+                for (batch_idx, chunk) in lines.chunks(LINES_LOCAL_FRAME_BATCH).enumerate() {
+                    let base = batch_idx * LINES_LOCAL_FRAME_BATCH;
+                    env.with_local_frame(
+                        LINES_LOCAL_FRAME_BATCH + 16,
+                        |frame_env| -> jni::errors::Result<()> {
+                            for (offset, line) in chunk.iter().enumerate() {
+                                let jline = JString::from_str(frame_env, line)?;
+                                array.set_element(frame_env, base + offset, &jline)?;
+                            }
+                            Ok(())
+                        },
+                    )?;
+                }
+                Ok(array)
+            },
+        )
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// JNI binding for `app.linum.core.nativebridge.LinumNativeBridge.nativeReadFullText(long)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_nativeReadFullText<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    doc_id: jlong,
+) -> JString<'local> {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<JString<'local>> {
+            let id = parse_doc_id(env, doc_id)?;
+            let text = global_store()
+                .read_full_text(id)
+                .map_err(|err| fail_with_doc_error(env, &err))?;
+            JString::from_str(env, text)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// JNI binding for
+/// `app.linum.core.nativebridge.LinumNativeBridge.nativeApplyEditUtf16(long, int, int, String, boolean)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_nativeApplyEditUtf16<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    doc_id: jlong,
+    start_utf16: jint,
+    end_utf16: jint,
+    replacement: JString<'local>,
+    allow_coalesce: jboolean,
+) -> JLongArray<'local> {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<JLongArray<'local>> {
+            let id = parse_doc_id(env, doc_id)?;
+            let start = parse_non_negative_usize(env, "startUtf16", start_utf16)?;
+            let end = parse_non_negative_usize(env, "endUtf16", end_utf16)?;
+            let text = replacement.try_to_string(env)?;
+            let outcome = global_store()
+                .edit_utf16(id, start, end, &text, allow_coalesce)
+                .map_err(|err| fail_with_doc_error(env, &err))?;
+            let flat = encode_edit_outcome_flat(outcome);
+            to_jlong_array(env, &flat)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// JNI binding for
+/// `app.linum.core.nativebridge.LinumNativeBridge.nativeBreakUndoCoalescing(long)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_nativeBreakUndoCoalescing<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    doc_id: jlong,
+) {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<()> {
+            let id = parse_doc_id(env, doc_id)?;
+            global_store()
+                .break_undo_coalescing(id)
+                .map_err(|err| fail_with_doc_error(env, &err))
+        })
+        .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+/// JNI binding for `app.linum.core.nativebridge.LinumNativeBridge.nativeUndo(long)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_nativeUndo<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    doc_id: jlong,
+) -> JLongArray<'local> {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<JLongArray<'local>> {
+            let id = parse_doc_id(env, doc_id)?;
+            let outcome = global_store()
+                .undo(id)
+                .map_err(|err| fail_with_doc_error(env, &err))?;
+            let flat = encode_undo_redo_flat(outcome);
+            to_jlong_array(env, &flat)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// JNI binding for `app.linum.core.nativebridge.LinumNativeBridge.nativeRedo(long)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_nativeRedo<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    doc_id: jlong,
+) -> JLongArray<'local> {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<JLongArray<'local>> {
+            let id = parse_doc_id(env, doc_id)?;
+            let outcome = global_store()
+                .redo(id)
+                .map_err(|err| fail_with_doc_error(env, &err))?;
+            let flat = encode_undo_redo_flat(outcome);
+            to_jlong_array(env, &flat)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// JNI binding for
+/// `app.linum.core.nativebridge.LinumNativeBridge.nativeSearch(long, String, boolean, boolean, int)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_nativeSearch<'local>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    doc_id: jlong,
+    query: JString<'local>,
+    case_sensitive: jboolean,
+    whole_word: jboolean,
+    max_matches: jint,
+) -> JIntArray<'local> {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<JIntArray<'local>> {
+            let id = parse_doc_id(env, doc_id)?;
+            let query_str = query.try_to_string(env)?;
+            let limit = parse_non_negative_usize(env, "maxMatches", max_matches)?
+                .min(MAX_JNI_SEARCH_MATCHES);
+            let options = SearchOptions {
+                case_sensitive,
+                whole_word,
+                max_matches: limit,
+            };
+            let matches = global_store()
+                .search(id, &query_str, options)
+                .map_err(|err| fail_with_doc_error(env, &err))?;
+            let flat = encode_flat_matches(&matches);
+            to_jint_array(env, &flat)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// JNI binding for
+/// `app.linum.core.nativebridge.LinumNativeBridge.nativeHighlightDocumentLine(long, int)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_nativeHighlightDocumentLine<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    doc_id: jlong,
+    line_index: jint,
+) -> JIntArray<'local> {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<JIntArray<'local>> {
+            let id = parse_doc_id(env, doc_id)?;
+            let index = parse_non_negative_usize(env, "lineIndex", line_index)?;
+            let line = global_store()
+                .line_text(id, index)
+                .map_err(|err| fail_with_doc_error(env, &err))?;
+            let flat = highlight_line_flat(&line);
+            to_jint_array(env, &flat)
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -105,13 +502,37 @@ mod tests {
     #[test]
     fn summarize_document_flat_counts_lines_utf16_and_blocks() {
         let stats = summarize_document_flat("# Linum MD\n\nПривет");
-        assert_eq!(stats[0], 3); // lines
-        assert_eq!(stats[3], 2); // heading + paragraph
+        assert_eq!(stats[0], 3);
+        assert_eq!(stats[3], 2);
     }
 
     #[test]
     fn highlight_line_flat_returns_span_triples() {
         let spans = highlight_line_flat("# Linum");
         assert_eq!(spans, vec![0, 1, 1, 2, 7, 2]);
+    }
+
+    #[test]
+    fn flat_encoders_preserve_status_and_undo_redo_layout() {
+        let metrics = DocumentMetrics {
+            line_count: 10,
+            utf8_bytes: 120,
+            utf16_units: 110,
+            char_count: 108,
+        };
+        assert_eq!(
+            encode_status_flat(metrics, 3, true, false),
+            [10, 120, 110, 108, 3, 1, 0]
+        );
+
+        let outcome = EditOutcome {
+            revision: 4,
+            cursor_utf16: 42,
+            can_undo: true,
+            can_redo: true,
+        };
+        assert_eq!(encode_edit_outcome_flat(outcome), [4, 42, 1, 1]);
+        assert_eq!(encode_undo_redo_flat(Some(outcome)), [1, 4, 42, 1, 1]);
+        assert_eq!(encode_undo_redo_flat(None), [0, 0, 0, 0, 0]);
     }
 }
