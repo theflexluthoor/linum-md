@@ -52,7 +52,7 @@
 ```
 
 Shared foundation modules across all layers:
-- **`core:model`** – pure Kotlin/JVM module containing domain models (`DocumentId`, `DocumentMode`, `ZoomState`, `ScrollAnchor`, `WorkspaceEntry`) with zero Android SDK dependencies.
+- **`core:model`** – pure Kotlin/JVM module containing domain models (`DocumentId`, `DocumentMode`, `DocumentStatus`, `DocumentSession`, `ZoomState`, `ScrollAnchor`, `RecentDocument`, `PinnedFolder`) with zero Android SDK dependencies.
 - **`core:designsystem`** – the *Linum* theme system (*Noble Sage Linen* day chrome and *Deep Pine* night chrome paired with a strict standard white/black document canvas), typography, spacing, and Material 3 theme tokens.
 - **`feature:settings`** – minimalist reading and editing preferences (theme, typeface, default zoom, column width).
 

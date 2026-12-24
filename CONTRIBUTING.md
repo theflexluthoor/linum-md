@@ -18,8 +18,9 @@ Run both Rust and Android quality gates locally:
 # 1. Rust core quality gates (runs on host in seconds, no emulator required)
 cd rust
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo deny --locked check
 ```
 
 ```bash
@@ -38,7 +39,7 @@ For fast local iteration on a single ABI (e.g., an ARM64 device):
 1. **Zero `INTERNET` permission** in `AndroidManifest.xml`.
 2. **Zero `WebView`** in any module.
 3. **Pure Rust core crates** (`linum-core`, `linum-parser`, `linum-highlight`) enforce `#![forbid(unsafe_code)]`, deny `unwrap()`/`expect()` in production code, and carry unit tests for all non-trivial logic.
-4. **JNI boundary** (`linum-jni`) transfers incremental deltas and flat buffers (`IntArray` / `ByteBuffer`) rather than per-token JVM objects, and catches all panics/errors safely without aborting the process.
+4. **JNI boundary** (`linum-jni`) transfers incremental deltas and flat primitive arrays (`IntArray` / `LongArray`) rather than per-token JVM objects, and catches all panics/errors safely without aborting the process.
 5. **Unidirectional module dependencies**: `app` -> `feature:*` -> `core:*`. Feature modules must not depend on one another.
 
 ## Commit Style
