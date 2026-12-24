@@ -105,7 +105,8 @@ jobs:
           root = ET.parse(manifest).getroot()
           perms = [
               elem.attrib.get(f"{android_ns}name", "")
-              for elem in root.findall("uses-permission")
+              for tag in ("uses-permission", "uses-permission-sdk-23")
+              for elem in root.findall(tag)
           ]
           if "android.permission.INTERNET" in perms:
               print("ERROR: android.permission.INTERNET detected in merged manifest!", file=sys.stderr)
