@@ -4,6 +4,7 @@ import app.linum.core.model.DocumentId
 import app.linum.core.model.DocumentStatus
 import app.linum.core.model.DocumentSummary
 import app.linum.core.model.EditOutcome
+import app.linum.core.model.RenderBlock
 import app.linum.core.model.SearchMatch
 import app.linum.core.model.SearchOptions
 
@@ -53,6 +54,11 @@ object LinumNativeBridge {
     fun highlightLine(line: String): List<HighlightSpan> {
         ensureLoaded()
         return FlatSpanDecoder.decode(nativeHighlightLine(line))
+    }
+
+    fun parseMarkdownBlocks(markdown: String): List<RenderBlock> {
+        ensureLoaded()
+        return BinaryRenderBlockDecoder.decode(nativeParseMarkdownBlocks(markdown))
     }
 
     fun openSession(markdown: String): NativeDocumentSession {
@@ -132,6 +138,14 @@ object LinumNativeBridge {
         return FlatSpanDecoder.decode(nativeHighlightDocumentLine(docId.rawValue, lineIndex))
     }
 
+    internal fun parseDocumentBlocksRaw(docId: DocumentId): ByteArray {
+        ensureLoaded()
+        return nativeParseDocumentBlocks(docId.rawValue)
+    }
+
+    internal fun parseDocumentBlocks(docId: DocumentId): List<RenderBlock> =
+        BinaryRenderBlockDecoder.decode(parseDocumentBlocksRaw(docId))
+
     @JvmStatic
     private external fun nativeEngineVersion(): String
 
@@ -185,4 +199,10 @@ object LinumNativeBridge {
 
     @JvmStatic
     private external fun nativeHighlightDocumentLine(docId: Long, lineIndex: Int): IntArray
+
+    @JvmStatic
+    private external fun nativeParseDocumentBlocks(docId: Long): ByteArray
+
+    @JvmStatic
+    private external fun nativeParseMarkdownBlocks(markdown: String): ByteArray
 }

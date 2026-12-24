@@ -4,6 +4,7 @@ import app.linum.core.model.DocumentId
 import app.linum.core.model.DocumentSession
 import app.linum.core.model.DocumentStatus
 import app.linum.core.model.EditOutcome
+import app.linum.core.model.RenderBlock
 import app.linum.core.model.SearchMatch
 import app.linum.core.model.SearchOptions
 import java.util.concurrent.locks.ReentrantReadWriteLock
@@ -64,6 +65,13 @@ class NativeDocumentSession internal constructor(override val id: DocumentId) : 
 
     override fun search(query: String, options: SearchOptions): List<SearchMatch> = withOpenHandle {
         LinumNativeBridge.search(id, query, options)
+    }
+
+    override fun parseRenderBlocks(): List<RenderBlock> {
+        // Release lifecycleLock.read immediately after JNI snapshot so JVM decoding
+        // never blocks concurrent session close().
+        val raw = withOpenHandle { LinumNativeBridge.parseDocumentBlocksRaw(id) }
+        return BinaryRenderBlockDecoder.decode(raw)
     }
 
     /**
