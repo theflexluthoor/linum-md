@@ -1,0 +1,15 @@
+# Changelog
+
+All notable changes to **Linum MD** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Enterprise multi-module Android workspace (`app`, `core:*`, `feature:*`, `build-logic`) targeting Gradle 9.3.1 & AGP 9.1.1.
+- Rust multi-crate Cargo workspace (`linum-core`, `linum-parser`, `linum-highlight`, `linum-jni`) with strict Clippy lints, `cargo-deny` policy, and `cargo-ndk` Gradle integration.
+- Linum Design System tokens (Day *Noble Sage Linen* and Night *Deep Pine* chrome + strict standard white/black document canvas).
+- Architecture Decision Records (ADRs), design system specification, engineering roadmap, repository governance, and GitHub Actions CI pipeline.

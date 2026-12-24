@@ -1,0 +1,40 @@
+name: Bug Report
+description: Report a defect, crash, rendering glitch, or performance regression
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Clear and concise summary of what went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal steps (and sample Markdown snippet if applicable).
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Reading Mode
+        - Editing Mode
+        - Mode Switching / Pinch-to-Zoom
+        - File Opening / Saving (SAF)
+        - Rust Core / Parser / Highlighting
+        - Performance / Startup
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Device & Android Version
+      placeholder: "e.g. Pixel 8, Android 15, Linum MD 0.1.0"
+    validations:
+      required: true

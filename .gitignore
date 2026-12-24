@@ -1,0 +1,43 @@
+# Gradle & Android
+.gradle/
+.kotlin/
+build/
+**/build/
+local.properties
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+captures/
+.externalNativeBuild/
+.cxx/
+*.hprof
+
+# Signing & Secrets (NEVER commit)
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+
+# Rust
+/rust/target/
+rust/target/
+**/*.rs.bk
+*.pdb
+*.so
+*.dll
+*.dylib
+
+# IDE & Editors
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs & Scratch
+*.log
+hs_err_pid*
+replay_pid*
