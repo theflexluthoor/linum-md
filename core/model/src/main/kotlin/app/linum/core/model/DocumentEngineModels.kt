@@ -63,4 +63,6 @@ interface DocumentSession : Closeable {
     fun redo(): EditOutcome?
 
     fun search(query: String, options: SearchOptions = SearchOptions()): List<SearchMatch>
+
+    fun parseRenderBlocks(): List<RenderBlock>
 }
