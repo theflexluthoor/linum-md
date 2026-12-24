@@ -9,7 +9,7 @@
 use std::sync::OnceLock;
 
 use jni::errors::ThrowRuntimeExAndDefault;
-use jni::objects::{JClass, JIntArray, JLongArray, JObjectArray, JString};
+use jni::objects::{JByteArray, JClass, JIntArray, JLongArray, JObjectArray, JString};
 use jni::strings::JNIString;
 use jni::sys::{jboolean, jint, jlong};
 use jni::{Env, EnvUnowned, jni_str};
@@ -18,13 +18,16 @@ use linum_core::{
     SearchOptions, encode_flat_matches,
 };
 use linum_highlight::{encode_flat_spans, highlight_line};
-use linum_parser::parse_document;
+use linum_parser::{CodecError, encode_blocks, parse_blocks};
 
 /// Upper bound on lines returned per single viewport JNI call (OOM guard).
 const MAX_JNI_VIEWPORT_LINES: usize = 2_048;
 
 /// Upper bound on matches returned per single search JNI call (OOM guard).
 const MAX_JNI_SEARCH_MATCHES: usize = 50_000;
+
+/// Upper bound on serialized `LNMB` binary block payload bytes returned over JNI (64 MiB OOM guard).
+const MAX_JNI_BLOCK_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
 
 /// Number of `JString` entries populated per JNI local frame batch in `nativeReadLines`.
 const LINES_LOCAL_FRAME_BATCH: usize = 64;
@@ -46,7 +49,7 @@ pub fn engine_version() -> &'static str {
 pub fn summarize_document_flat(markdown: &str) -> [i32; 4] {
     let doc = Document::from_text(DocumentId(0), markdown);
     let metrics = doc.metrics();
-    let block_count = parse_document(&doc).len();
+    let block_count = parse_blocks(markdown).len();
 
     [
         i32::try_from(metrics.line_count).unwrap_or(i32::MAX),
@@ -59,6 +62,14 @@ pub fn summarize_document_flat(markdown: &str) -> [i32; 4] {
 /// Tokenizes a single Markdown line into flat `[start_utf16, end_utf16, token_kind, ...]` triples.
 pub fn highlight_line_flat(line: &str) -> Vec<i32> {
     encode_flat_spans(&highlight_line(line))
+}
+
+/// Parses a Markdown string and encodes its virtualized render blocks into the `LNMB` binary format.
+///
+/// # Errors
+/// Returns [`CodecError`] if the encoded block graph exceeds wire safety limits.
+pub fn parse_markdown_binary(markdown: &str) -> Result<Vec<u8>, CodecError> {
+    encode_blocks(&parse_blocks(markdown))
 }
 
 /// Encodes document status into a 7-element flat `i64` payload:
@@ -150,6 +161,29 @@ fn fail_with_doc_error(env: &mut Env<'_>, err: &DocumentError) -> jni::errors::E
     };
     let _ = env.throw_new(class, JNIString::new(err.to_string()));
     jni::errors::Error::JavaException
+}
+
+fn fail_with_codec_error(env: &mut Env<'_>, err: &CodecError) -> jni::errors::Error {
+    let _ = env.throw_new(
+        jni_str!("java/lang/IllegalStateException"),
+        JNIString::new(err.to_string()),
+    );
+    jni::errors::Error::JavaException
+}
+
+fn encode_markdown_blocks_for_jni(env: &mut Env<'_>, source: &str) -> jni::errors::Result<Vec<u8>> {
+    let payload = parse_markdown_binary(source).map_err(|err| fail_with_codec_error(env, &err))?;
+    if payload.len() > MAX_JNI_BLOCK_PAYLOAD_BYTES {
+        let _ = env.throw_new(
+            jni_str!("java/lang/IllegalStateException"),
+            JNIString::new(format!(
+                "serialized block payload ({} bytes) exceeds JNI safety cap ({MAX_JNI_BLOCK_PAYLOAD_BYTES} bytes)",
+                payload.len()
+            )),
+        );
+        return Err(jni::errors::Error::JavaException);
+    }
+    Ok(payload)
 }
 
 fn to_jlong_array<'local>(
@@ -490,8 +524,53 @@ pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_native
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// JNI binding for
+/// `app.linum.core.nativebridge.LinumNativeBridge.nativeParseDocumentBlocks(long)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_nativeParseDocumentBlocks<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    doc_id: jlong,
+) -> JByteArray<'local> {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<JByteArray<'local>> {
+            let id = parse_doc_id(env, doc_id)?;
+            // Release the document RwLock immediately after snapshotting text so parsing
+            // and binary encoding never block concurrent interactive editor writes.
+            let source = global_store()
+                .read_full_text(id)
+                .map_err(|err| fail_with_doc_error(env, &err))?;
+            let payload = encode_markdown_blocks_for_jni(env, &source)?;
+            env.byte_array_from_slice(&payload)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// JNI binding for
+/// `app.linum.core.nativebridge.LinumNativeBridge.nativeParseMarkdownBlocks(String)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_nativeParseMarkdownBlocks<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    markdown: JString<'local>,
+) -> JByteArray<'local> {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<JByteArray<'local>> {
+            let text = markdown.try_to_string(env)?;
+            let payload = encode_markdown_blocks_for_jni(env, &text)?;
+            env.byte_array_from_slice(&payload)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 #[cfg(test)]
 mod tests {
+    use linum_parser::{BlockKind, decode_blocks};
+
     use super::*;
 
     #[test]
@@ -510,6 +589,27 @@ mod tests {
     fn highlight_line_flat_returns_span_triples() {
         let spans = highlight_line_flat("# Linum");
         assert_eq!(spans, vec![0, 1, 1, 2, 7, 2]);
+    }
+
+    #[test]
+    fn parse_markdown_binary_roundtrips_blocks_and_empty_input() {
+        let empty = parse_markdown_binary("");
+        assert!(empty.is_ok());
+        if let Ok(bytes) = empty {
+            assert_eq!(decode_blocks(&bytes), Ok(Vec::new()));
+        }
+
+        let payload = parse_markdown_binary("# Title\n\nBody");
+        assert!(payload.is_ok());
+        if let Ok(bytes) = payload {
+            let decoded = decode_blocks(&bytes);
+            assert!(decoded.is_ok());
+            if let Ok(blocks) = decoded {
+                assert_eq!(blocks.len(), 2);
+                assert_eq!(blocks[0].kind, BlockKind::Heading { level: 1 });
+                assert_eq!(blocks[0].text, "Title");
+            }
+        }
     }
 
     #[test]
