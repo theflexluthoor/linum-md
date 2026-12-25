@@ -4,6 +4,7 @@ import app.linum.core.model.DocumentId
 import app.linum.core.model.DocumentSession
 import app.linum.core.model.DocumentStatus
 import app.linum.core.model.EditOutcome
+import app.linum.core.model.HighlightSpan
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.SearchMatch
 import app.linum.core.model.SearchOptions
@@ -74,12 +75,14 @@ class NativeDocumentSession internal constructor(override val id: DocumentId) : 
         return BinaryRenderBlockDecoder.decode(raw)
     }
 
-    /**
-     * Tokenizes a single line directly from the Rust `DocumentStore` without copying it
-     * across JNI into Kotlin first.
-     */
-    fun highlightLine(lineIndex: Int): List<HighlightSpan> = withOpenHandle {
-        LinumNativeBridge.highlightDocumentLine(id, lineIndex)
+    override fun highlightLine(lineIndex: Int): List<HighlightSpan> {
+        val raw = withOpenHandle { LinumNativeBridge.highlightDocumentLineRaw(id, lineIndex) }
+        return FlatSpanDecoder.decode(raw)
+    }
+
+    override fun highlightViewport(startLine: Int, count: Int): List<List<HighlightSpan>> {
+        val raw = withOpenHandle { LinumNativeBridge.highlightViewportRaw(id, startLine, count) }
+        return FlatSpanDecoder.decodeViewport(raw)
     }
 
     override fun close() {

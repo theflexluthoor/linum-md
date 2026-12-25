@@ -4,6 +4,7 @@ import app.linum.core.model.DocumentId
 import app.linum.core.model.DocumentStatus
 import app.linum.core.model.DocumentSummary
 import app.linum.core.model.EditOutcome
+import app.linum.core.model.HighlightSpan
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.SearchMatch
 import app.linum.core.model.SearchOptions
@@ -133,9 +134,14 @@ object LinumNativeBridge {
         return FlatPayloadDecoders.decodeSearchMatches(raw)
     }
 
-    internal fun highlightDocumentLine(docId: DocumentId, lineIndex: Int): List<HighlightSpan> {
+    internal fun highlightDocumentLineRaw(docId: DocumentId, lineIndex: Int): IntArray {
         ensureLoaded()
-        return FlatSpanDecoder.decode(nativeHighlightDocumentLine(docId.rawValue, lineIndex))
+        return nativeHighlightDocumentLine(docId.rawValue, lineIndex)
+    }
+
+    internal fun highlightViewportRaw(docId: DocumentId, startLine: Int, count: Int): IntArray {
+        ensureLoaded()
+        return nativeHighlightViewport(docId.rawValue, startLine, count)
     }
 
     internal fun parseDocumentBlocksRaw(docId: DocumentId): ByteArray {
@@ -199,6 +205,9 @@ object LinumNativeBridge {
 
     @JvmStatic
     private external fun nativeHighlightDocumentLine(docId: Long, lineIndex: Int): IntArray
+
+    @JvmStatic
+    private external fun nativeHighlightViewport(docId: Long, startLine: Int, count: Int): IntArray
 
     @JvmStatic
     private external fun nativeParseDocumentBlocks(docId: Long): ByteArray
