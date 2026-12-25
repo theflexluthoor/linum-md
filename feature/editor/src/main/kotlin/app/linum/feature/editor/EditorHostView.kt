@@ -40,7 +40,9 @@ import androidx.core.view.ContentInfoCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import app.linum.core.designsystem.LinumTokens
+import app.linum.core.model.ColumnWidthPreference
 import app.linum.core.model.DocumentSession
+import app.linum.core.model.EditorTypeface
 import app.linum.core.model.HighlightSpan
 import app.linum.core.model.PinchZoomStateMachine
 import app.linum.core.model.ScrollAnchor
@@ -99,6 +101,8 @@ class EditorHostView(
     private var highlightedVersion: Long = -1L
     private var highlightedRange: IntRange = IntRange.EMPTY
     private var committedZoom: ZoomState = ZoomState()
+    private var editorTypeface: EditorTypeface = EditorTypeface.SANS
+    private var columnWidth: ColumnWidthPreference = ColumnWidthPreference.STANDARD
     private var readOnlyState: Boolean = false
     private var suppressTextCallbacks: Boolean = false
     private var pendingHighlightAfterLayout: Boolean = false
@@ -128,6 +132,7 @@ class EditorHostView(
         hint = context.getString(R.string.editor_hint)
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         inputType = EDITOR_INPUT_TYPE
+        typeface = Typeface.SANS_SERIF
         setLineSpacing(0f, LinumTokens.EDITOR_LINE_HEIGHT_MULTIPLIER)
         setTextColor(palette.docText)
         setHintTextColor(palette.docTextSecondary)
@@ -553,6 +558,47 @@ class EditorHostView(
         if (showBadge) {
             showZoomBadge(normalized, announce = true)
             scheduleZoomBadgeAutoHide()
+        }
+    }
+
+    /**
+     * Updates editor font family ([typeface]) and editorial column measure ([columnWidth]) while
+     * preserving the current [ScrollAnchor].
+     */
+    fun setDisplayPreferences(typeface: EditorTypeface, columnWidth: ColumnWidthPreference) {
+        if (this.editorTypeface == typeface && this.columnWidth == columnWidth) return
+        cancelActivePinchPreview()
+        val pending = pendingAnchorRestore
+        val anchor = pending?.anchor ?: captureScrollAnchor()
+        val focalY = pending?.focalViewportY ?: 0f
+
+        this.editorTypeface = typeface
+        this.columnWidth = columnWidth
+        scrollView.suppressChildRectRequests = true
+        editText.typeface = when (typeface) {
+            EditorTypeface.SANS -> Typeface.SANS_SERIF
+            EditorTypeface.MONOSPACE -> Typeface.MONOSPACE
+        }
+        if (scrollView.width > 0) {
+            applyEditorHorizontalPadding(scrollView.width)
+        } else {
+            editText.requestLayout()
+        }
+
+        if (anchor != null && isDocumentBound) {
+            scrollToAnchorInternal(
+                anchor = anchor,
+                focalViewportY = focalY,
+                alignCursor = false
+            )
+        } else {
+            scrollView.suppressChildRectRequests = false
+        }
+
+        if (isDocumentBound) {
+            highlightedRange = IntRange.EMPTY
+            clearFailedHighlightKey()
+            scheduleViewportHighlight(debounceMs = 0L, forceRefresh = true)
         }
     }
 
@@ -1249,6 +1295,9 @@ class EditorHostView(
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
+            if (w > 0 && w != oldw) {
+                applyEditorHorizontalPadding(w)
+            }
             if (isDocumentBound && (h > oldh || w != oldw)) {
                 post { onViewportScrolled() }
             }
@@ -1262,12 +1311,27 @@ class EditorHostView(
         }
     }
 
+    private fun applyEditorHorizontalPadding(viewportWidthPx: Int) {
+        val hPad = EditorTypography.computeHorizontalPaddingPx(
+            viewportWidthPx = viewportWidthPx,
+            density = palette.density,
+            maxMeasureDp = columnWidth.maxMeasureDp
+        )
+        if (editText.paddingLeft != hPad || editText.paddingRight != hPad) {
+            editText.setPadding(hPad, editText.paddingTop, hPad, editText.paddingBottom)
+        }
+    }
+
     @SuppressLint("ViewConstructor")
     private inner class EditorEditText(context: Context) : AppCompatEditText(context) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val specWidth = MeasureSpec.getSize(widthMeasureSpec)
             if (specWidth > 0) {
-                val hPad = EditorTypography.computeHorizontalPaddingPx(specWidth, palette.density)
+                val hPad = EditorTypography.computeHorizontalPaddingPx(
+                    viewportWidthPx = specWidth,
+                    density = palette.density,
+                    maxMeasureDp = columnWidth.maxMeasureDp
+                )
                 if (paddingLeft != hPad || paddingRight != hPad) {
                     setPadding(hPad, paddingTop, hPad, paddingBottom)
                 }

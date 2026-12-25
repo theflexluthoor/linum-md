@@ -21,13 +21,14 @@ object EditorTypography {
     fun textSizeSp(zoom: ZoomState): Float = LinumTokens.BASE_BODY_TEXT_SP * zoom.clampedScale
 
     /**
-     * Computes symmetric horizontal padding in pixels to center the 680 dp editorial column on
-     * wide screens while preserving comfortable 20 dp phone margins.
+     * Computes symmetric horizontal padding in pixels to center the editorial column (capped at
+     * [maxMeasureDp]) on wide screens while preserving comfortable 20 dp phone margins.
      */
-    fun computeHorizontalPaddingPx(viewportWidthPx: Int, density: Float): Int {
+    fun computeHorizontalPaddingPx(viewportWidthPx: Int, density: Float, maxMeasureDp: Float = MAX_MEASURE_DP): Int {
         val safeDensity = density.takeIf { it.isFinite() && it > 0f } ?: 1f
+        val safeMeasure = maxMeasureDp.takeIf { it.isFinite() && it > 0f } ?: MAX_MEASURE_DP
         val minMarginPx = (HORIZONTAL_MARGIN_DP * safeDensity + 0.5f).toInt().coerceAtLeast(0)
-        val maxMeasurePx = (MAX_MEASURE_DP * safeDensity + 0.5f).toInt().coerceAtLeast(1)
+        val maxMeasurePx = (safeMeasure * safeDensity + 0.5f).toInt().coerceAtLeast(1)
         if (viewportWidthPx <= 0) return minMarginPx
         return ((viewportWidthPx - maxMeasurePx) / 2).coerceAtLeast(minMarginPx)
     }
