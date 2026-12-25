@@ -235,6 +235,12 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
     fun blockAt(blockIndex: Int): RenderBlock? = currentBlocks.getOrNull(blockIndex)
 
     /**
+     * Returns an immutable defensive copy of the currently rendered [RenderBlock]s for
+     * off-main consumers such as native PDF export.
+     */
+    fun currentBlocksSnapshot(): List<RenderBlock> = ArrayList(currentBlocks)
+
+    /**
      * Scrolls directly to [blockIndex] through the layout-guarded anchor path so Block `0`
      * never develops a blank top void on short documents.
      */
