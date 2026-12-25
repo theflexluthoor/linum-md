@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Table of Contents (`ReaderTocSheet`) with active-section highlighting, Rust-backed in-document search bar (`ReaderSearchBarView`, `ReaderSearchNavigator`) with visible-block highlights, interactive GFM task checkboxes (`MarkdownTaskToggle`) applying 1-char incremental Rust edits, and one-tap code-block copy with checkmark feedback in `:feature:reader` and `app`.
 - Smooth two-finger pinch-to-zoom in `:feature:reader` (`ReaderPinchStateMachine`, hardware `scaleX`/`scaleY` gesture preview, focal `ScrollAnchor`-preserving `OnPreDrawListener` typographic reflow, floating `115%` badge with 1-tap `100%` reset and `900 ms` auto-hide) plus crash-safe atomic zoom persistence (`ReaderPreferencesStore`, `LNRP` v1) in `:core:storage`.
 - Virtualized `RecyclerView` Markdown reader (`:feature:reader`) powered by custom `StaticLayout` Canvas views (`StaticTextBlockView`, `CodeBlockView`, `TableBlockView`, `ThematicBreakView`), `SafeLinkPolicy` scheme allowlisting, editorial `680 dp` typography, and `ScrollAnchor` capture/restore wired into `MainActivity`.
 - Local SAF storage layer (`:core:storage`) and friendly Workspace UI (`:feature:workspace`, `app`) with zero forced vaults: folder browser with subfolder navigation, folder history & pinning, recent documents, new `.md` document dialog, atomic SAF saves backed by `LNRJ` crash-recovery journal (`filesDir/recovery/`), and `LNWI` workspace index persistence.
