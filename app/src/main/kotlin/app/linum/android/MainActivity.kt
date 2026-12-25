@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.ViewGroup
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -17,6 +18,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -24,6 +26,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.linum.android.databinding.ActivityMainBinding
 import app.linum.core.designsystem.LinumTokens
 import app.linum.core.model.DocumentMode
+import app.linum.core.model.EditOutcome
 import app.linum.core.model.FolderItem
 import app.linum.core.model.LoadedDocument
 import app.linum.core.model.PinnedFolder
@@ -40,7 +43,10 @@ import app.linum.core.storage.ReaderPreferencesStore
 import app.linum.core.storage.RecoveryJournal
 import app.linum.core.storage.SafDocumentStorage
 import app.linum.feature.editor.EditorCallbacks
+import app.linum.feature.editor.EditorFormatBarCallbacks
+import app.linum.feature.editor.EditorFormatBarView
 import app.linum.feature.editor.EditorHostView
+import app.linum.feature.editor.MarkdownFormatAction
 import app.linum.feature.reader.MarkdownTaskToggle
 import app.linum.feature.reader.ReaderCallbacks
 import app.linum.feature.reader.ReaderHostView
@@ -77,6 +83,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var workspaceView: WorkspaceHostView
     private lateinit var readerView: ReaderHostView
     private lateinit var editorView: EditorHostView
+    private lateinit var editorFormatBar: EditorFormatBarView
     private lateinit var surfaceCrossFade: SurfaceCrossFadeController
     private lateinit var readerSearchBar: ReaderSearchBarView
     private lateinit var backCallback: OnBackPressedCallback
@@ -86,6 +93,7 @@ class MainActivity : AppCompatActivity() {
     private var currentZoom: ZoomState = ZoomState()
     private var zoomLoaded: Boolean = false
     private var userAdjustedZoomInSession: Boolean = false
+    private var isImeVisible: Boolean = false
     private var zoomLoadJob: Job? = null
     private var recoveryDebounceJob: Job? = null
     private var statusUpdateJob: Job? = null
@@ -118,12 +126,15 @@ class MainActivity : AppCompatActivity() {
         val recoveryKey: String,
         val session: NativeDocumentSession?,
         var content: String,
+        var cleanContentSnapshot: String?,
         var isDirty: Boolean,
         var editRevision: Long = 0L,
         var lastRenderedReaderRevision: Long = -1L,
         var lastRenderedReaderFooter: String = "",
         var lastAnchor: ScrollAnchor = ScrollAnchor(lineIndex = 0),
-        var editorBound: Boolean = false
+        var editorBound: Boolean = false,
+        var canUndo: Boolean = false,
+        var canRedo: Boolean = false
     )
 
     private val openFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -307,7 +318,60 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    override fun onKeyShortcut(keyCode: Int, event: KeyEvent?): Boolean {
+        val doc = activeDocument
+        if (doc != null &&
+            currentMode == DocumentMode.EDIT &&
+            !doc.isReadOnly &&
+            doc.editorBound &&
+            event != null
+        ) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_Z -> {
+                    if (event.hasModifiers(KeyEvent.META_CTRL_ON)) {
+                        performEditorUndo()
+                        return true
+                    }
+                    if (event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)) {
+                        performEditorRedo()
+                        return true
+                    }
+                }
+
+                KeyEvent.KEYCODE_Y -> {
+                    if (event.hasModifiers(KeyEvent.META_CTRL_ON)) {
+                        performEditorRedo()
+                        return true
+                    }
+                }
+
+                KeyEvent.KEYCODE_B -> {
+                    if (event.hasModifiers(KeyEvent.META_CTRL_ON)) {
+                        editorView.applyQuickFormat(MarkdownFormatAction.BOLD)
+                        return true
+                    }
+                }
+
+                KeyEvent.KEYCODE_I -> {
+                    if (event.hasModifiers(KeyEvent.META_CTRL_ON)) {
+                        editorView.applyQuickFormat(MarkdownFormatAction.ITALIC)
+                        return true
+                    }
+                }
+
+                KeyEvent.KEYCODE_K -> {
+                    if (event.hasModifiers(KeyEvent.META_CTRL_ON)) {
+                        editorView.applyQuickFormat(MarkdownFormatAction.LINK)
+                        return true
+                    }
+                }
+            }
+        }
+        return super.onKeyShortcut(keyCode, event)
+    }
+
     override fun onStop() {
+        activeDocument?.session?.let { runCatching { it.breakUndoCoalescing() } }
         flushActiveAnchorAsync()
         flushDirtyDocumentToRecoveryAsync()
         super.onStop()
@@ -381,10 +445,9 @@ class MainActivity : AppCompatActivity() {
                                 createNewMarkdownInActiveFolder(normalizedName)
                             },
                             onChooseSystemLocation = { suggestedName ->
-                                val title = suggestedName.substringBeforeLast('.')
                                 launchCreateDocumentWithDurableDraft(
                                     suggestedName = suggestedName,
-                                    content = "# $title\n\n",
+                                    content = "",
                                     existingRecoveryKey = null,
                                     returnToWorkspaceAfter = false
                                 )
@@ -528,7 +591,12 @@ class MainActivity : AppCompatActivity() {
             container = binding.editorContainer,
             coroutineScope = lifecycleScope,
             callbacks = object : EditorCallbacks {
-                override fun onDocumentEdited(startUtf16: Int, beforeLenUtf16: Int, inserted: String) {
+                override fun onDocumentEdited(
+                    startUtf16: Int,
+                    beforeLenUtf16: Int,
+                    inserted: String,
+                    allowCoalesce: Boolean
+                ) {
                     val doc = activeDocument ?: return
                     if (doc.isReadOnly) return
                     doc.isDirty = true
@@ -538,7 +606,8 @@ class MainActivity : AppCompatActivity() {
                         startUtf16 = startUtf16,
                         beforeLenUtf16 = beforeLenUtf16,
                         inserted = inserted,
-                        fullFallbackTextProvider = { editorView.currentText() }
+                        fullFallbackTextProvider = { editorView.currentText() },
+                        allowCoalesce = allowCoalesce
                     )
                     updateDocumentHeader()
                     scheduleRecoveryJournalSave(doc)
@@ -555,11 +624,88 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+                override fun onUndoRequested() = performEditorUndo()
+
+                override fun onRedoRequested() = performEditorRedo()
+
                 override fun onZoomChanged(zoom: ZoomState) {
                     onSurfaceZoomChanged(zoom, fromReader = false)
                 }
             }
         )
+
+        editorFormatBar = EditorFormatBarView(
+            container = binding.editorFormatBarContainer,
+            callbacks = object : EditorFormatBarCallbacks {
+                override fun onFormatAction(action: MarkdownFormatAction) {
+                    val doc = activeDocument ?: return
+                    if (currentMode != DocumentMode.EDIT || doc.isReadOnly || !doc.editorBound) return
+                    editorView.applyQuickFormat(action)
+                }
+
+                override fun onUndoRequested() = performEditorUndo()
+
+                override fun onRedoRequested() = performEditorRedo()
+            }
+        )
+    }
+
+    private fun performEditorUndo() = applySessionHistoryStep(isUndo = true)
+
+    private fun performEditorRedo() = applySessionHistoryStep(isUndo = false)
+
+    private fun applySessionHistoryStep(isUndo: Boolean) {
+        val doc = activeDocument ?: return
+        if (currentMode != DocumentMode.EDIT || doc.isReadOnly || !doc.editorBound) return
+        val session = doc.session ?: return
+
+        editorView.commitComposingText()
+        val outcome = runCatching {
+            if (isUndo) session.undo() else session.redo()
+        }.getOrNull()
+
+        if (outcome == null) {
+            refreshHistoryStateFromSession(doc)
+            return
+        }
+        val updatedText = runCatching { session.readFullText() }.getOrNull() ?: run {
+            refreshHistoryStateFromSession(doc)
+            return
+        }
+
+        val returnedToClean = doc.cleanContentSnapshot != null && updatedText == doc.cleanContentSnapshot
+        doc.content = updatedText
+        doc.isDirty = !returnedToClean
+        doc.editRevision += 1L
+        doc.canUndo = outcome.canUndo
+        doc.canRedo = outcome.canRedo
+        editorView.replaceFullTextFromSession(updatedText, outcome.cursorUtf16)
+        editorFormatBar.updateHistoryState(doc.canUndo, doc.canRedo)
+        updateDocumentHeader()
+        scheduleEngineStatusRefresh(doc)
+        if (returnedToClean) {
+            recoveryDebounceJob?.cancel()
+            lifecycleScope.launch { storage.clearRecoverySnapshot(doc.recoveryKey) }
+        } else {
+            scheduleRecoveryJournalSave(doc)
+        }
+    }
+
+    private fun refreshHistoryStateFromSession(doc: ActiveDocumentState) {
+        val status = doc.session?.let { runCatching { it.status() }.getOrNull() }
+        doc.canUndo = status?.canUndo ?: false
+        doc.canRedo = status?.canRedo ?: false
+        editorFormatBar.updateHistoryState(doc.canUndo, doc.canRedo)
+    }
+
+    private fun updateBottomBarsVisibility() {
+        val doc = activeDocument
+        val hasDoc = doc != null
+        val showFormatBar = hasDoc && currentMode == DocumentMode.EDIT && !doc.isReadOnly
+        editorFormatBar.setVisible(showFormatBar)
+        val showStatusFooter = hasDoc && !(showFormatBar && isImeVisible)
+        binding.engineStatusDivider.isVisible = showStatusFooter
+        binding.engineStatusText.isVisible = showStatusFooter
     }
 
     private fun syncActiveDocumentContentFromEditor(doc: ActiveDocumentState) {
@@ -938,6 +1084,7 @@ class MainActivity : AppCompatActivity() {
             )
             val imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime())
             val bottomInset = maxOf(safeInsets.bottom, imeInsets.bottom)
+            isImeVisible = insets.isVisible(WindowInsetsCompat.Type.ime()) || imeInsets.bottom > 0
 
             binding.topBar.updatePadding(
                 left = topBarInitialLeft + safeInsets.left,
@@ -950,6 +1097,7 @@ class MainActivity : AppCompatActivity() {
                 right = safeInsets.right,
                 bottom = bottomInset
             )
+            updateBottomBarsVisibility()
             insets
         }
     }
@@ -1027,11 +1175,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun createNewMarkdownInActiveFolder(normalizedName: String) {
-        val title = normalizedName.substringBeforeLast('.')
-        val initialContent = "# $title\n\n"
         openDocumentJob?.cancel()
         openDocumentJob = lifecycleScope.launch {
-            val result = workspaceController.createMarkdownInActiveFolder(normalizedName, initialContent)
+            val result = workspaceController.createMarkdownInActiveFolder(normalizedName, initialContent = "")
             result.fold(
                 onSuccess = { loaded ->
                     openLoadedDocument(loaded, initialMode = DocumentMode.EDIT, dirty = false)
@@ -1139,6 +1285,7 @@ class MainActivity : AppCompatActivity() {
                     recoveryKey = snapshot.key,
                     session = session,
                     content = snapshot.content,
+                    cleanContentSnapshot = null,
                     isDirty = true,
                     lastAnchor = initialAnchor
                 ),
@@ -1163,6 +1310,7 @@ class MainActivity : AppCompatActivity() {
                 recoveryKey = key,
                 session = session,
                 content = loaded.content,
+                cleanContentSnapshot = if (dirty) null else loaded.content,
                 isDirty = dirty,
                 lastAnchor = initialAnchor
             ),
@@ -1217,6 +1365,19 @@ class MainActivity : AppCompatActivity() {
         if (!hasDoc) {
             binding.titleText.setText(R.string.app_name)
         }
+        // Align "Linum MD" with the 20 dp page margin (4 dp topBar padding + 16 dp marginStart)
+        // when the back arrow is hidden; keep a compact 4 dp gap after the back arrow in documents.
+        val targetStartMarginPx = if (hasDoc) {
+            (TITLE_MARGIN_WITH_BACK_DP * resources.displayMetrics.density + 0.5f).toInt()
+        } else {
+            (TITLE_MARGIN_WORKSPACE_DP * resources.displayMetrics.density + 0.5f).toInt()
+        }
+        binding.titleText.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+            if (marginStart != targetStartMarginPx) {
+                marginStart = targetStartMarginPx
+            }
+        }
+        updateBottomBarsVisibility()
         updateBackCallbackEnabled()
     }
 
@@ -1247,6 +1408,7 @@ class MainActivity : AppCompatActivity() {
             getString(if (isRead) R.string.doc_switch_to_edit_cd else R.string.doc_switch_to_read_cd),
             null
         )
+        updateBottomBarsVisibility()
 
         if (isRead) {
             statusUpdateJob?.cancel()
@@ -1255,6 +1417,7 @@ class MainActivity : AppCompatActivity() {
             binding.editorContainer.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             editorView.prepareForModeExit()
             hideKeyboard()
+            doc.session?.let { runCatching { it.breakUndoCoalescing() } }
             if (captureOutgoingAnchor && binding.editorContainer.isVisible && doc.editorBound) {
                 doc.lastAnchor = ModeSwitchPlanner.resolveAnchorForSwitch(
                     capturedAnchor = editorView.captureScrollAnchor(),
@@ -1348,6 +1511,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+            editorFormatBar.updateHistoryState(doc.canUndo, doc.canRedo)
             scheduleEngineStatusRefresh(doc, immediate = true)
         }
     }
@@ -1467,11 +1631,16 @@ class MainActivity : AppCompatActivity() {
         val blocks: List<RenderBlock>
         val lines: Int
         if (session != null) {
-            lines = session.status().lineCount
+            val status = session.status()
+            lines = DocumentStatusMetrics.displayLineCount(
+                rawRopeLineCount = status.lineCount,
+                charCount = status.charCount,
+                endsWithNewline = contentSnapshot.endsWith('\n')
+            )
             blocks = session.parseRenderBlocks()
         } else {
             blocks = LinumNativeBridge.parseMarkdownBlocks(contentSnapshot)
-            lines = LinumNativeBridge.summarizeDocument(contentSnapshot).lineCount
+            lines = DocumentStatusMetrics.displayLineCountFromText(contentSnapshot)
         }
         val base = getString(R.string.engine_status_template, version, lines, blocks.size)
         val footer = if (isReadOnly) base + getString(R.string.engine_status_readonly_suffix) else base
@@ -1486,13 +1655,13 @@ class MainActivity : AppCompatActivity() {
         if (session != null && err.message?.contains("already closed") == true) {
             ReaderParseResult(blocks = emptyList(), footer = "", sessionClosed = true)
         } else {
-            val lineCount = contentSnapshot.count { it == '\n' } + 1
+            val lineCount = DocumentStatusMetrics.displayLineCountFromText(contentSnapshot)
             val base = getString(R.string.engine_status_fallback, lineCount)
             val footer = if (isReadOnly) base + getString(R.string.engine_status_readonly_suffix) else base
             buildPlainTextFallback(contentSnapshot, footer, usedFallback = true)
         }
     } catch (_: IllegalArgumentException) {
-        val lineCount = contentSnapshot.count { it == '\n' } + 1
+        val lineCount = DocumentStatusMetrics.displayLineCountFromText(contentSnapshot)
         val base = getString(R.string.engine_status_fallback, lineCount)
         val footer = if (isReadOnly) base + getString(R.string.engine_status_readonly_suffix) else base
         buildPlainTextFallback(contentSnapshot, footer, usedFallback = true)
@@ -1525,19 +1694,25 @@ class MainActivity : AppCompatActivity() {
         inserted: String,
         fullFallbackTextProvider: () -> String,
         allowCoalesce: Boolean = true
-    ) {
-        val session = doc.session ?: return
-        val incrementalOk = runCatching {
+    ): EditOutcome? {
+        val session = doc.session ?: return null
+        val incrementalOutcome = runCatching {
             session.editUtf16(startUtf16, startUtf16 + beforeLenUtf16, inserted, allowCoalesce = allowCoalesce)
-        }.isSuccess
-        if (!incrementalOk) {
+        }.getOrNull()
+        val outcome = incrementalOutcome ?: run {
             val fullFallbackText = fullFallbackTextProvider()
             doc.content = fullFallbackText
             runCatching {
                 val len = session.status().utf16Units
                 session.editUtf16(0, len, fullFallbackText, allowCoalesce = false)
-            }
+            }.getOrNull()
         }
+        if (outcome != null) {
+            doc.canUndo = outcome.canUndo
+            doc.canRedo = outcome.canRedo
+            editorFormatBar.updateHistoryState(doc.canUndo, doc.canRedo)
+        }
+        return outcome
     }
 
     private fun scheduleEngineStatusRefresh(doc: ActiveDocumentState, immediate: Boolean = false) {
@@ -1547,6 +1722,7 @@ class MainActivity : AppCompatActivity() {
         statusUpdateJob = lifecycleScope.launch {
             if (!immediate) delay(STATUS_DEBOUNCE_MS)
             if (activeDocument !== doc || currentMode != DocumentMode.EDIT) return@launch
+            val endsWithNewline = if (doc.editorBound) editorView.endsWithNewline() else doc.content.endsWith('\n')
             val fallbackSnapshot = if (session == null) {
                 syncActiveDocumentContentFromEditor(doc)
                 doc.content
@@ -1554,7 +1730,7 @@ class MainActivity : AppCompatActivity() {
                 ""
             }
             val statusText = withContext(Dispatchers.Default) {
-                computeEditorEngineStatusString(session, fallbackSnapshot, readOnly)
+                computeEditorEngineStatusString(session, endsWithNewline, fallbackSnapshot, readOnly)
             }
             if (activeDocument === doc && currentMode == DocumentMode.EDIT && statusText.isNotEmpty()) {
                 binding.engineStatusText.text = statusText
@@ -1564,6 +1740,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun computeEditorEngineStatusString(
         session: NativeDocumentSession?,
+        endsWithNewline: Boolean,
         fallbackSnapshot: String,
         isReadOnly: Boolean
     ): String {
@@ -1572,9 +1749,14 @@ class MainActivity : AppCompatActivity() {
             if (session != null) {
                 // Strictly O(1) Rope metadata lookup – never re-parse full Markdown on every keystroke.
                 val status = session.status()
-                getString(R.string.engine_status_editor_template, version, status.lineCount, status.charCount)
+                val displayLines = DocumentStatusMetrics.displayLineCount(
+                    rawRopeLineCount = status.lineCount,
+                    charCount = status.charCount,
+                    endsWithNewline = endsWithNewline
+                )
+                getString(R.string.engine_status_editor_template, version, displayLines, status.charCount)
             } else {
-                val lines = fallbackSnapshot.count { it == '\n' } + 1
+                val lines = DocumentStatusMetrics.displayLineCountFromText(fallbackSnapshot)
                 getString(R.string.engine_status_editor_template, version, lines, fallbackSnapshot.length)
             }
         } catch (_: UnsatisfiedLinkError) {
@@ -1583,10 +1765,10 @@ class MainActivity : AppCompatActivity() {
             if (session != null && err.message?.contains("already closed") == true) {
                 return ""
             }
-            val lineCount = fallbackSnapshot.count { it == '\n' } + 1
+            val lineCount = DocumentStatusMetrics.displayLineCountFromText(fallbackSnapshot)
             getString(R.string.engine_status_fallback, lineCount)
         } catch (_: IllegalArgumentException) {
-            val lineCount = fallbackSnapshot.count { it == '\n' } + 1
+            val lineCount = DocumentStatusMetrics.displayLineCountFromText(fallbackSnapshot)
             getString(R.string.engine_status_fallback, lineCount)
         }
         return if (isReadOnly) {
@@ -1656,7 +1838,9 @@ class MainActivity : AppCompatActivity() {
                     val stillSameVersion = activeDocument === doc && doc.editRevision == savedRevision
                     if (stillSameVersion) {
                         storage.clearRecoverySnapshot(doc.recoveryKey)
+                        doc.cleanContentSnapshot = contentSnapshot
                         doc.isDirty = false
+                        doc.session?.let { runCatching { it.breakUndoCoalescing() } }
                         updateDocumentHeader()
                         showSnackbar(getString(R.string.doc_saved_toast, doc.displayName))
                         workspaceController.refresh()
@@ -1791,6 +1975,8 @@ class MainActivity : AppCompatActivity() {
         private const val RECOVERY_DEBOUNCE_MS: Long = 600L
         private const val STATUS_DEBOUNCE_MS: Long = 200L
         private const val SEARCH_DEBOUNCE_MS: Long = 120L
+        private const val TITLE_MARGIN_WORKSPACE_DP: Float = 16f
+        private const val TITLE_MARGIN_WITH_BACK_DP: Float = 4f
 
         private val OPEN_DOCUMENT_MIME_TYPES: Array<String> = arrayOf(
             "text/markdown",
