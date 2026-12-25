@@ -34,7 +34,7 @@
   <string name="workspace_recent_local_file">Локальный Markdown-файл</string>
 
   <string name="workspace_dialog_new_title">Создать Markdown-документ</string>
-  <string name="workspace_dialog_new_hint">Имя документа (например, Заметки)</string>
+  <string name="workspace_dialog_new_hint">Имя документа</string>
   <string name="workspace_dialog_new_in_folder">Будет сохранён в папке: %1$s</string>
   <string name="workspace_dialog_new_pick_location">Выберите место при сохранении</string>
   <string name="workspace_dialog_new_preview">Имя файла: %1$s</string>

@@ -34,7 +34,7 @@
   <string name="workspace_recent_local_file">Local Markdown file</string>
 
   <string name="workspace_dialog_new_title">Create Markdown document</string>
-  <string name="workspace_dialog_new_hint">Document name (e.g. Meeting notes)</string>
+  <string name="workspace_dialog_new_hint">Document name</string>
   <string name="workspace_dialog_new_in_folder">Will be saved inside: %1$s</string>
   <string name="workspace_dialog_new_pick_location">Choose folder when saving</string>
   <string name="workspace_dialog_new_preview">File name: %1$s</string>
