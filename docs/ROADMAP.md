@@ -21,7 +21,7 @@ Linum MD is built incrementally to production standards – no throwaway prototy
 - [x] Table of Contents (TOC) drawer, fast in-document search navigation, interactive task checkboxes, and one-tap code-block copy.
 
 ## Stage 3 – Editing Mode and Instant Mode Switching
-- [ ] Lightweight viewport-only Markdown editor in `feature:editor` with live syntax highlighting from Rust and pinch-to-zoom.
+- [x] Lightweight viewport-only Markdown editor in `feature:editor` with live syntax highlighting from Rust and pinch-to-zoom.
 - [ ] Instant **Reading <-> Editing** switching preserving exact `ScrollAnchor` with a `130 ms` transition.
 - [ ] Compact quick-formatting bar above the keyboard (heading, bold, italic, list, checkbox, link, Undo/Redo).
 

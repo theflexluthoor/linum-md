@@ -44,6 +44,10 @@ Interface principles:
 | `linumDocTextSecondary` | `#4A4A4A` | Secondary document text, blockquotes, subtle syntax markers |
 | `linumDocCodeBackground` | `#F4F6F2` | Subtle background for fenced and inline code |
 | `linumDocDivider` | `#E0E0E0` | Horizontal rules (`---`) and table borders |
+| `linumSyntaxMarker` / `linumSyntaxAccent` | `#5A6E56` / `#475D43` | Heading `#`, table `|`, blockquotes `>`, list markers, fence language |
+| `linumSyntaxLink` / `linumSyntaxLinkUrl` | `#29527A` / `#496684` | Link text, task markers `[ ]`/`[x]`, and underlined URLs |
+| `linumSyntaxCodeText` / `linumSyntaxCodeBg` | `#1F2E1D` / `#14475D43` | Code ink and translucent selection-safe code tint |
+| `linumSyntaxHtml` / `linumSyntaxPunctuation` | `#765334` / `#707070` | HTML tags/comments and quiet Markdown punctuation |
 
 ---
 
@@ -75,6 +79,10 @@ Interface principles:
 | `linumDocTextSecondary` | `#B3B3B3` | Secondary document text, blockquotes, syntax markers |
 | `linumDocCodeBackground` | `#111513` | Understated dark background for code blocks |
 | `linumDocDivider` | `#262626` | Horizontal rules and table borders |
+| `linumSyntaxMarker` / `linumSyntaxAccent` | `#7DA38A` / `#8FB89D` | Heading `#`, table `|`, blockquotes `>`, list markers, fence language |
+| `linumSyntaxLink` / `linumSyntaxLinkUrl` | `#8AB4E1` / `#7596B8` | Link text, task markers `[ ]`/`[x]`, and underlined URLs |
+| `linumSyntaxCodeText` / `linumSyntaxCodeBg` | `#D7E2DA` / `#268FB89D` | Code ink and translucent selection-safe code tint |
+| `linumSyntaxHtml` / `linumSyntaxPunctuation` | `#CFA782` / `#8A8A8A` | HTML tags/comments and quiet Markdown punctuation |
 
 ---
 
