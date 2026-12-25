@@ -16,9 +16,9 @@ Linum MD is built incrementally to production standards – no throwaway prototy
 - [x] `core:storage` layer: frictionless Android SAF file opening without forced vaults, recent files, pinned folders, atomic saves, and local crash-recovery journal (wired into `feature:workspace`).
 
 ## Stage 2 – High-Speed Reading Mode
-- [ ] Virtualized `RecyclerView` block renderer in `feature:reader` powered by `StaticLayout` / `PrecomputedText`.
+- [x] Virtualized `RecyclerView` block renderer in `feature:reader` powered by `StaticLayout` custom Canvas views (headings, paragraphs, inline styles, safe links, blockquotes, lists/tasklists, code blocks, thematic breaks, and GFM tables).
 - [ ] Smooth two-finger pinch-to-zoom with hardware gesture preview and `ScrollAnchor`-preserving typographic reflow.
-- [ ] Table of Contents (TOC), fast in-document search navigation, interactive checkboxes, code-block copy, and horizontally scrollable tables.
+- [ ] Table of Contents (TOC) drawer, fast in-document search navigation, interactive task checkboxes, and one-tap code-block copy.
 
 ## Stage 3 – Editing Mode and Instant Mode Switching
 - [ ] Lightweight viewport-only Markdown editor in `feature:editor` with live syntax highlighting from Rust and pinch-to-zoom.

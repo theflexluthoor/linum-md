@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Virtualized `RecyclerView` Markdown reader (`:feature:reader`) powered by custom `StaticLayout` Canvas views (`StaticTextBlockView`, `CodeBlockView`, `TableBlockView`, `ThematicBreakView`), `SafeLinkPolicy` scheme allowlisting, editorial `680 dp` typography, and `ScrollAnchor` capture/restore wired into `MainActivity`.
 - Local SAF storage layer (`:core:storage`) and friendly Workspace UI (`:feature:workspace`, `app`) with zero forced vaults: folder browser with subfolder navigation, folder history & pinning, recent documents, new `.md` document dialog, atomic SAF saves backed by `LNRJ` crash-recovery journal (`filesDir/recovery/`), and `LNWI` workspace index persistence.
 - Incremental Markdown + GFM syntax tokenizer (`linum-highlight`) with multi-line fenced code block and HTML comment state tracking, `O(1)` convergence updates, batched viewport JNI highlighting (`nativeHighlightViewport`), and Kotlin `MarkdownTokenKind` / `FlatSpanDecoder`.
 - Single-pass, event-driven CommonMark + GFM parser (`linum-parser`) with inline UTF-16 styles, nested lists/tasklists, blockquotes, fenced code languages, structured tables, TOC extraction, and `LNMB` v1 flat binary JNI wire codec + Kotlin decoder.
