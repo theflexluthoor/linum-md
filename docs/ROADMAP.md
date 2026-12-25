@@ -26,6 +26,6 @@ Linum MD is built incrementally to production standards – no throwaway prototy
 - [x] Compact quick-formatting bar above the keyboard (heading, bold, italic, list, checkbox, link, Undo/Redo).
 
 ## Stage 4 – Workspace, Polish, and Release
-- [ ] Minimalist `feature:workspace` start screen (recent files, pinned folders, 1-tap new `.md` document) and clean `feature:settings`.
+- [x] Minimalist `feature:workspace` start screen (recent files, pinned folders, 1-tap new `.md` document) and clean `feature:settings`.
 - [ ] Cold-start benchmarks, Rust parser fuzzing against large and adversarial Markdown files, PDF export support, and APK size profiling.
 - [ ] Final `README.md`, screenshots, and reproducible release builds for GitHub Releases / F-Droid / Google Play.
