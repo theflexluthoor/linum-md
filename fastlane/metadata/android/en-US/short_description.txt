@@ -1,0 +1,1 @@
+Fast, offline Markdown reader and editor powered by Rust and native Views

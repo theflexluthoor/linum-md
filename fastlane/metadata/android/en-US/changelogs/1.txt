@@ -1,0 +1,3 @@
+Initial release of Linum MD (v0.1.0):
+- High-speed native Reading mode (CommonMark + GFM tables, tasklists, code blocks, TOC, Unicode search) and viewport-only Editing mode with instant 130 ms switching.
+- Smooth pinch-to-zoom, frictionless SAF folder/file browser with crash recovery, quick-formatting bar with Rust Undo/Redo, minimalist Settings, and native offline A4 PDF export.

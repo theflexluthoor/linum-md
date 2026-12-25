@@ -1,0 +1,11 @@
+Linum MD is a fast, calm, strictly offline Markdown reader and editor for Android, built with a memory-safe Rust core and native Android Views (zero WebView, zero network permissions).
+
+Features:
+- Separated Reading and Editing modes with an instant 130 ms anchor-preserving transition so accidental taps while reading never alter your document.
+- Smooth 120 fps two-finger pinch-to-zoom (70%–220%) with crisp typographic reflow and 1-tap reset to 100%.
+- Frictionless local file and folder access via Android Storage Access Framework – open any .md file or pin any folder with zero forced vaults, backed by atomic saves and a local crash-recovery journal.
+- Table of Contents sheet, fast Unicode in-document search, interactive GFM task checkboxes, and 1-tap code-block copy.
+- Viewport-only Markdown syntax highlighting from Rust, compact quick-formatting toolbar above the keyboard, and Rust-backed Undo/Redo.
+- Strictly offline native A4 vector PDF export on pure white paper (#FFFFFF / #000000) at invariant 100% print scale.
+- Noble Sage Linen (Light) and Deep Pine (Dark) chrome paired with a pure white/black document canvas and minimalist typography settings.
+- Free and open-source software licensed under GNU GPL-3.0-or-later with zero telemetry and zero INTERNET permission.
