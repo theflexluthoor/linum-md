@@ -30,8 +30,10 @@ import app.linum.core.model.RecentDocument
 import app.linum.core.model.RecoverySnapshot
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.ScrollAnchor
+import app.linum.core.model.ZoomState
 import app.linum.core.nativebridge.LinumNativeBridge
 import app.linum.core.nativebridge.NativeDocumentSession
+import app.linum.core.storage.ReaderPreferencesStore
 import app.linum.core.storage.RecoveryJournal
 import app.linum.core.storage.SafDocumentStorage
 import app.linum.feature.reader.ReaderCallbacks
@@ -58,6 +60,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var storage: SafDocumentStorage
+    private lateinit var readerPrefs: ReaderPreferencesStore
     private lateinit var workspaceController: WorkspaceController
     private lateinit var workspaceView: WorkspaceHostView
     private lateinit var readerView: ReaderHostView
@@ -65,7 +68,11 @@ class MainActivity : AppCompatActivity() {
 
     private var activeDocument: ActiveDocumentState? = null
     private var currentMode: DocumentMode = DocumentMode.READ
+    private var currentZoom: ZoomState = ZoomState()
+    private var zoomLoaded: Boolean = false
+    private var userAdjustedZoomInSession: Boolean = false
     private var suppressEditorChanges: Boolean = false
+    private var zoomLoadJob: Job? = null
     private var recoveryDebounceJob: Job? = null
     private var statusUpdateJob: Job? = null
     private var readerRenderJob: Job? = null
@@ -170,12 +177,19 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         storage = SafDocumentStorage(applicationContext)
+        readerPrefs = (application as? LinumApplication)?.readerPreferencesStore
+            ?: ReaderPreferencesStore(applicationContext)
         workspaceController = WorkspaceController(storage)
 
         currentMode = savedInstanceState
             ?.getString(KEY_DOCUMENT_MODE)
             ?.let { name -> DocumentMode.entries.firstOrNull { it.name == name } }
             ?: DocumentMode.READ
+        currentZoom = savedInstanceState
+            ?.getFloat(KEY_READER_ZOOM_SCALE, ZoomState.DEFAULT_SCALE)
+            ?.let(::ZoomState)
+            ?: ZoomState()
+        zoomLoaded = savedInstanceState?.getBoolean(KEY_READER_ZOOM_LOADED, false) ?: false
         pendingCreateRecoveryKey = savedInstanceState?.getString(KEY_PENDING_CREATE_KEY)
         pendingSaveAsAfterAction = savedInstanceState?.getBoolean(KEY_PENDING_SAVE_AS_AFTER, false) ?: false
 
@@ -184,10 +198,22 @@ class MainActivity : AppCompatActivity() {
 
         setupWorkspaceView()
         setupReaderView()
+        readerView.setZoom(currentZoom, showBadge = false)
         setupDocumentChrome()
         applyEdgeToEdgeInsets()
         setupBackNavigation()
         observeWorkspaceState()
+
+        if (!zoomLoaded) {
+            zoomLoadJob = lifecycleScope.launch {
+                val persistedZoom = readerPrefs.loadZoom()
+                zoomLoaded = true
+                if (!userAdjustedZoomInSession && !readerView.isPinchActive && persistedZoom != currentZoom) {
+                    currentZoom = persistedZoom
+                    readerView.setZoom(persistedZoom, showBadge = false)
+                }
+            }
+        }
 
         val restoredFolderUri = savedInstanceState?.getString(KEY_ACTIVE_FOLDER_URI)
         val restoredFolderName = savedInstanceState?.getString(KEY_ACTIVE_FOLDER_NAME)
@@ -243,6 +269,8 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_DOCUMENT_MODE, currentMode.name)
+        outState.putFloat(KEY_READER_ZOOM_SCALE, currentZoom.clampedScale)
+        outState.putBoolean(KEY_READER_ZOOM_LOADED, zoomLoaded)
         pendingCreateRecoveryKey?.let { outState.putString(KEY_PENDING_CREATE_KEY, it) }
         outState.putBoolean(KEY_PENDING_SAVE_AS_AFTER, pendingSaveAsAfterAction)
 
@@ -271,6 +299,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         activeDialog?.dismiss()
         activeDialog = null
+        zoomLoadJob?.cancel()
         recoveryDebounceJob?.cancel()
         statusUpdateJob?.cancel()
         readerRenderJob?.cancel()
@@ -385,6 +414,14 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onLinkBlocked(rawTarget: String) {
                     showSnackbar(getString(R.string.doc_link_blocked))
+                }
+
+                override fun onZoomChanged(zoom: ZoomState) {
+                    userAdjustedZoomInSession = true
+                    zoomLoaded = true
+                    currentZoom = zoom
+                    val persistScope = (application as? LinumApplication)?.appIoScope ?: lifecycleScope
+                    readerPrefs.enqueueZoomSave(zoom, persistScope)
                 }
             }
         )
@@ -845,6 +882,8 @@ class MainActivity : AppCompatActivity() {
             val result = withContext(Dispatchers.Default) {
                 parseBlocksAndFooter(session, contentSnapshot, readOnly)
             }
+            // Wait for the 12-byte zoom preference read to avoid a 100% -> persisted zoom flash on cold launch.
+            zoomLoadJob?.join()
             if (result.sessionClosed ||
                 activeDocument !== doc ||
                 currentMode != DocumentMode.READ ||
@@ -1149,6 +1188,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val KEY_DOCUMENT_MODE: String = "linum.document_mode"
+        private const val KEY_READER_ZOOM_SCALE: String = "linum.reader_zoom_scale"
+        private const val KEY_READER_ZOOM_LOADED: String = "linum.reader_zoom_loaded"
         private const val KEY_ACTIVE_DOC_URI: String = "linum.active_doc_uri"
         private const val KEY_ACTIVE_DOC_NAME: String = "linum.active_doc_name"
         private const val KEY_ACTIVE_DOC_RECOVERY_KEY: String = "linum.active_doc_recovery_key"
