@@ -15,6 +15,7 @@ import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
@@ -32,7 +33,7 @@ class LinumRustAndroidConventionPlugin : Plugin<Project> {
         with(target) {
             val rustRoot = rootProject.layout.projectDirectory.dir("rust")
             val abisProvider = providers.gradleProperty("linum.rust.targets")
-                .orElse("arm64-v8a")
+                .orElse("arm64-v8a,armeabi-v7a,x86_64")
                 .map { raw ->
                     raw.split(',')
                         .map { it.trim() }
@@ -41,6 +42,11 @@ class LinumRustAndroidConventionPlugin : Plugin<Project> {
             val platformProvider = providers.gradleProperty("linum.rust.platform")
                 .map { it.toInt() }
                 .orElse(26)
+            val cargoHomeProvider = providers.environmentVariable("CARGO_HOME")
+                .filter { it.isNotBlank() }
+                .orElse(providers.systemProperty("user.home").map { File(it, ".cargo").absolutePath })
+            val callerRustFlagsProvider = providers.environmentVariable("RUSTFLAGS").orElse("")
+            val callerEncodedRustFlagsProvider = providers.environmentVariable("CARGO_ENCODED_RUSTFLAGS").orElse("")
             val rustInputs = files(
                 rustRoot.file("Cargo.toml"),
                 rustRoot.file("Cargo.lock"),
@@ -68,6 +74,9 @@ class LinumRustAndroidConventionPlugin : Plugin<Project> {
                         androidPlatform.set(platformProvider)
                         ndkHomePath.set(resolvedNdkPath)
                         releaseProfile.set(isRelease)
+                        cargoHomePath.set(cargoHomeProvider)
+                        callerRustFlags.set(callerRustFlagsProvider)
+                        callerEncodedRustFlags.set(callerEncodedRustFlagsProvider)
                         jniLibsOutputDir.set(outputDir)
                     }
 
@@ -112,6 +121,15 @@ abstract class BuildRustAndroidTask @Inject constructor(
     @get:Input
     abstract val releaseProfile: Property<Boolean>
 
+    @get:Internal
+    abstract val cargoHomePath: Property<String>
+
+    @get:Input
+    abstract val callerRustFlags: Property<String>
+
+    @get:Input
+    abstract val callerEncodedRustFlags: Property<String>
+
     @get:OutputDirectory
     abstract val jniLibsOutputDir: DirectoryProperty
 
@@ -144,9 +162,45 @@ abstract class BuildRustAndroidTask @Inject constructor(
             cmd += "--release"
         }
 
+        val rustWorkspaceDir = manifestFile.get().asFile.parentFile
         execOperations.exec {
-            workingDir = manifestFile.get().asFile.parentFile
+            workingDir = rustWorkspaceDir
             environment("ANDROID_NDK_HOME", ndkHomePath.get())
+            if (releaseProfile.get()) {
+                // Append host-path remapping to any caller flags for reproducible Linux release builds.
+                val flags = mutableListOf<String>()
+                val encoded = callerEncodedRustFlags.get()
+                val plain = callerRustFlags.get()
+                if (encoded.isNotEmpty()) {
+                    flags += encoded.split('\u001f').filter { it.isNotEmpty() }
+                } else if (plain.isNotEmpty()) {
+                    flags += plain.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                }
+
+                val workspacePaths = linkedSetOf(
+                    rustWorkspaceDir.canonicalFile.absolutePath,
+                    rustWorkspaceDir.absolutePath
+                )
+                for (path in workspacePaths) {
+                    flags += "--remap-path-prefix=$path=/linum-src"
+                }
+
+                val rawCargoHome = cargoHomePath.get().trim()
+                if (rawCargoHome.isNotEmpty()) {
+                    val cargoDir = File(rawCargoHome)
+                    val cargoPaths = linkedSetOf(
+                        runCatching { cargoDir.canonicalFile.absolutePath }.getOrDefault(cargoDir.absolutePath),
+                        cargoDir.absolutePath
+                    )
+                    for (path in cargoPaths) {
+                        flags += "--remap-path-prefix=$path=/cargo-home"
+                    }
+                }
+
+                // Cargo rejects both RUSTFLAGS and CARGO_ENCODED_RUSTFLAGS being set simultaneously.
+                environment.remove("RUSTFLAGS")
+                environment("CARGO_ENCODED_RUSTFLAGS", flags.joinToString("\u001f"))
+            }
             commandLine(cmd)
         }
     }
