@@ -20,8 +20,10 @@ import app.linum.core.model.RecoverySnapshot
 import app.linum.core.model.ScrollAnchor
 import java.io.File
 import java.io.FileDescriptor
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.io.SyncFailedException
 import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.CoroutineDispatcher
@@ -95,9 +97,10 @@ class SafDocumentStorage(
     /**
      * Resolves a human-readable document name off the main thread.
      */
-    suspend fun resolveDocumentDisplayNameAsync(uri: Uri): String = withContext(ioDispatcher) {
-        resolveDocumentDisplayName(uri)
-    }
+    suspend fun resolveDocumentDisplayNameAsync(uri: Uri, defaultName: String = DEFAULT_DOCUMENT_NAME): String =
+        withContext(ioDispatcher) {
+            resolveDocumentDisplayName(uri, defaultName)
+        }
 
     /**
      * Resolves a human-readable folder tree name off the main thread.
@@ -151,6 +154,28 @@ class SafDocumentStorage(
 
                 // Step 3: Commit succeeded durably – clear the pre-commit journal entry.
                 recoveryJournal.clear(journalKey)
+            }
+        }
+
+    /**
+     * Streams a local [sourceFile] (such as a rendered PDF export) durably into a SAF document
+     * [uriString] with clean truncation on regular files and `fsync`, without holding the entire
+     * file in JVM heap memory.
+     */
+    suspend fun writeSafFile(uriString: String, sourceFile: File): Result<Unit> =
+        withContext(ioDispatcher + NonCancellable) {
+            runSuspendCatching {
+                val uri = Uri.parse(uriString)
+                writeSafDescriptor(uri) { out ->
+                    FileInputStream(sourceFile).use { input ->
+                        val buffer = ByteArray(STREAM_COPY_BUFFER_BYTES)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            out.write(buffer, 0, read)
+                        }
+                    }
+                }
             }
         }
 
@@ -341,10 +366,10 @@ class SafDocumentStorage(
         recoveryJournal.clear(key)
     }
 
-    private fun resolveDocumentDisplayName(uri: Uri): String {
+    private fun resolveDocumentDisplayName(uri: Uri, defaultName: String = DEFAULT_DOCUMENT_NAME): String {
         queryDisplayName(uri)?.let { return it }
         val last = uri.lastPathSegment.orEmpty()
-        return SafUriUtils.leafNameFromDocumentId(last) ?: DEFAULT_DOCUMENT_NAME
+        return SafUriUtils.leafNameFromDocumentId(last) ?: defaultName
     }
 
     private fun resolveTreeDisplayName(treeUri: Uri): String {
@@ -365,6 +390,12 @@ class SafDocumentStorage(
     }
 
     private fun writeSafBytesSafely(uri: Uri, bytes: ByteArray) {
+        writeSafDescriptor(uri) { out ->
+            out.write(bytes)
+        }
+    }
+
+    private fun writeSafDescriptor(uri: Uri, writeBody: (OutputStream) -> Unit) {
         val pfd = try {
             contentResolver.openFileDescriptor(uri, "wt")
         } catch (_: Exception) {
@@ -379,7 +410,7 @@ class SafDocumentStorage(
                     // Guarantees clean truncation when provider ignored "t" in "wt"/"w" on Android 10+.
                     fos.channel.truncate(0L)
                 }
-                fos.write(bytes)
+                writeBody(fos)
                 fos.flush()
                 if (isRegularFile) {
                     syncRegularFileDescriptor(fd)
@@ -447,7 +478,9 @@ class SafDocumentStorage(
 
     companion object {
         const val MARKDOWN_MIME_TYPE: String = "text/markdown"
+        const val PDF_MIME_TYPE: String = "application/pdf"
         private const val ALT_MARKDOWN_MIME_TYPE: String = "text/x-markdown"
+        private const val STREAM_COPY_BUFFER_BYTES: Int = 64 * 1024
         private const val DEFAULT_DOCUMENT_NAME: String = "Untitled.md"
         private const val DEFAULT_FOLDER_NAME: String = "Folder"
         private const val DEFAULT_STORAGE_ROOT_NAME: String = "Internal Storage"
