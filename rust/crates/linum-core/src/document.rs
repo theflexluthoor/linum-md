@@ -118,6 +118,61 @@ impl Document {
         lines
     }
 
+    /// Resolves a UTF-16 code unit offset to its zero-based line index in `O(log n)` time.
+    /// Offsets past the end of the document clamp safely to the last line.
+    pub fn line_index_for_utf16(&self, utf16_offset: usize) -> usize {
+        let clamped = utf16_offset.min(self.rope.len_utf16_cu());
+        let char_idx = self.rope.utf16_cu_to_char(clamped);
+        let line_count = self.rope.len_lines();
+        self.rope
+            .char_to_line(char_idx)
+            .min(line_count.saturating_sub(1))
+    }
+
+    /// Returns the zero-based starting line of the next undo step, if one exists.
+    pub fn next_undo_line(&self) -> Option<usize> {
+        self.history
+            .peek_undo()
+            .map(|entry| self.line_index_for_utf16(entry.start_utf16))
+    }
+
+    /// Returns the zero-based starting line of the next redo step, if one exists.
+    pub fn next_redo_line(&self) -> Option<usize> {
+        self.history
+            .peek_redo()
+            .map(|entry| self.line_index_for_utf16(entry.start_utf16))
+    }
+
+    /// Visits lines starting at `start_line` in `O(1)` amortized time per line without
+    /// per-line heap allocations whenever a line lies within a single `Rope` chunk, reusing
+    /// one scratch buffer for chunk-straddling lines. Stops immediately if `visitor` returns
+    /// `false`.
+    pub fn visit_lines_from<F>(&self, start_line: usize, mut visitor: F)
+    where
+        F: FnMut(usize, &str) -> bool,
+    {
+        let line_count = self.rope.len_lines();
+        if start_line >= line_count {
+            return;
+        }
+        let mut scratch = String::new();
+        for (offset, slice) in self.rope.lines_at(start_line).enumerate() {
+            let idx = start_line + offset;
+            let keep_going = if let Some(text) = slice.as_str() {
+                visitor(idx, text)
+            } else {
+                scratch.clear();
+                for chunk in slice.chunks() {
+                    scratch.push_str(chunk);
+                }
+                visitor(idx, &scratch)
+            };
+            if !keep_going {
+                break;
+            }
+        }
+    }
+
     /// Applies an incremental edit addressed in Android UTF-16 code unit offsets without
     /// coalescing (compatibility convenience returning the new revision).
     ///
@@ -434,5 +489,21 @@ mod tests {
     fn line_count_ignores_unicode_line_separators_matching_parser() {
         let doc = Document::from_text(DocumentId(9), "a\u{2028}b\nc");
         assert_eq!(doc.metrics().line_count, 2);
+    }
+
+    #[test]
+    fn line_index_for_utf16_and_visit_lines_from_stop_early() {
+        let doc = Document::from_text(DocumentId(12), "🌿\nsecond\nthird");
+        // "🌿\n" is 3 UTF-16 units (2 + 1) -> offset 3 starts line 1.
+        assert_eq!(doc.line_index_for_utf16(0), 0);
+        assert_eq!(doc.line_index_for_utf16(3), 1);
+        assert_eq!(doc.line_index_for_utf16(999), 2);
+
+        let mut visited = Vec::new();
+        doc.visit_lines_from(1, |idx, text| {
+            visited.push((idx, text.to_string()));
+            false
+        });
+        assert_eq!(visited, vec![(1, "second\n".to_string())]);
     }
 }
