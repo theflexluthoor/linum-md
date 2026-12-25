@@ -10,6 +10,7 @@ import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -60,9 +61,9 @@ class ReaderPreferencesStore(private val prefsFile: File) {
      * Records [zoom] synchronously on the caller thread in submission order and schedules a
      * latest-wins durable background write on [scope].
      */
-    fun enqueueZoomSave(zoom: ZoomState, scope: CoroutineScope) {
+    fun enqueueZoomSave(zoom: ZoomState, scope: CoroutineScope): Job {
         pendingZoom.set(ZoomState(zoom.clampedScale))
-        scope.launch {
+        return scope.launch {
             drainPendingZoomSaves()
         }
     }

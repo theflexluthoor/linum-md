@@ -9,7 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -121,11 +121,10 @@ class ReaderPreferencesStoreTest {
         val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
             val sequence = listOf(1.10f, 1.35f, 1.80f, 0.85f, 1.25f, 1.00f)
-            for (scale in sequence) {
+            val jobs = sequence.map { scale ->
                 store.enqueueZoomSave(ZoomState(scale), ioScope)
             }
-            // Allow background drain to settle and verify persisted value on a fresh store instance.
-            delay(150)
+            jobs.joinAll()
             val freshReader = ReaderPreferencesStore(prefsFile)
             assertEquals(ZoomState(1.00f), freshReader.loadZoom())
         } finally {
