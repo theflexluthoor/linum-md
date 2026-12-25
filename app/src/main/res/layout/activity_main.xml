@@ -43,6 +43,16 @@
       android:textColor="?attr/colorOnSurface" />
 
     <ImageButton
+      android:id="@+id/settingsButton"
+      android:layout_width="48dp"
+      android:layout_height="48dp"
+      android:background="?attr/selectableItemBackgroundBorderless"
+      android:contentDescription="@string/settings_open_cd"
+      android:scaleType="center"
+      android:src="@drawable/ic_linum_settings"
+      app:tint="?attr/colorOnSurface" />
+
+    <ImageButton
       android:id="@+id/searchButton"
       android:layout_width="48dp"
       android:layout_height="48dp"
@@ -100,6 +110,14 @@
     android:layout_width="match_parent"
     android:layout_height="0dp"
     android:layout_weight="1" />
+
+  <!-- Minimalist Settings screen container (Noble Sage Linen / Deep Pine chrome surface) -->
+  <FrameLayout
+    android:id="@+id/settingsContainer"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
+    android:visibility="gone" />
 
   <!-- Strict standard document canvas (#FFFFFF/#000000 day, #000000/#FFFFFF night) -->
   <LinearLayout

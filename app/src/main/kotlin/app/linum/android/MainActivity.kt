@@ -2,6 +2,7 @@ package app.linum.android
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -24,18 +26,22 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.linum.android.databinding.ActivityMainBinding
-import app.linum.core.designsystem.LinumTokens
+import app.linum.core.model.AppPreferences
+import app.linum.core.model.ColumnWidthPreference
 import app.linum.core.model.DocumentMode
 import app.linum.core.model.EditOutcome
+import app.linum.core.model.EditorTypeface
 import app.linum.core.model.FolderItem
 import app.linum.core.model.LoadedDocument
 import app.linum.core.model.PinnedFolder
+import app.linum.core.model.ReaderTypeface
 import app.linum.core.model.RecentDocument
 import app.linum.core.model.RecoverySnapshot
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.ScrollAnchor
 import app.linum.core.model.SearchMatch
 import app.linum.core.model.SearchOptions
+import app.linum.core.model.ThemePreference
 import app.linum.core.model.ZoomState
 import app.linum.core.nativebridge.LinumNativeBridge
 import app.linum.core.nativebridge.NativeDocumentSession
@@ -55,6 +61,11 @@ import app.linum.feature.reader.ReaderSearchBarView
 import app.linum.feature.reader.ReaderSearchHighlight
 import app.linum.feature.reader.ReaderSearchNavigator
 import app.linum.feature.reader.ReaderTocSheet
+import app.linum.feature.settings.NativeEngineVersionStatus
+import app.linum.feature.settings.R as SettingsR
+import app.linum.feature.settings.SettingsCallbacks
+import app.linum.feature.settings.SettingsHostView
+import app.linum.feature.settings.SettingsUiState
 import app.linum.feature.workspace.FolderBreadcrumb
 import app.linum.feature.workspace.WorkspaceCallbacks
 import app.linum.feature.workspace.WorkspaceController
@@ -81,6 +92,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var readerPrefs: ReaderPreferencesStore
     private lateinit var workspaceController: WorkspaceController
     private lateinit var workspaceView: WorkspaceHostView
+    private lateinit var settingsView: SettingsHostView
     private lateinit var readerView: ReaderHostView
     private lateinit var editorView: EditorHostView
     private lateinit var editorFormatBar: EditorFormatBarView
@@ -89,12 +101,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var backCallback: OnBackPressedCallback
 
     private var activeDocument: ActiveDocumentState? = null
+    private var isSettingsOpen: Boolean = false
     private var currentMode: DocumentMode = DocumentMode.READ
-    private var currentZoom: ZoomState = ZoomState()
-    private var zoomLoaded: Boolean = false
-    private var userAdjustedZoomInSession: Boolean = false
+    private var currentPreferences: AppPreferences = AppPreferences()
+    private var prefsLoaded: Boolean = false
+    private var userEditedTheme: Boolean = false
+    private var userEditedZoom: Boolean = false
+    private var userEditedReaderFont: Boolean = false
+    private var userEditedEditorFont: Boolean = false
+    private var userEditedColumnWidth: Boolean = false
+    private var appVersionName: String = ""
+    private var cachedRustEngineVersion: String = ""
+    private var rustEngineVersionStatus: NativeEngineVersionStatus = NativeEngineVersionStatus.LOADING
     private var isImeVisible: Boolean = false
-    private var zoomLoadJob: Job? = null
+    private var prefsLoadJob: Job? = null
+    private var aboutMetadataJob: Job? = null
     private var recoveryDebounceJob: Job? = null
     private var statusUpdateJob: Job? = null
     private var readerRenderJob: Job? = null
@@ -218,19 +239,49 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         storage = SafDocumentStorage(applicationContext)
-        readerPrefs = (application as? LinumApplication)?.readerPreferencesStore
+        val linumApp = application as? LinumApplication
+        readerPrefs = linumApp?.readerPreferencesStore
             ?: ReaderPreferencesStore(applicationContext)
         workspaceController = WorkspaceController(storage)
 
+        isSettingsOpen = savedInstanceState?.getBoolean(KEY_SETTINGS_OPEN, false) ?: false
         currentMode = savedInstanceState
             ?.getString(KEY_DOCUMENT_MODE)
             ?.let { name -> DocumentMode.entries.firstOrNull { it.name == name } }
             ?: DocumentMode.READ
-        currentZoom = savedInstanceState
-            ?.getFloat(KEY_READER_ZOOM_SCALE, ZoomState.DEFAULT_SCALE)
-            ?.let(::ZoomState)
-            ?: ZoomState()
-        zoomLoaded = savedInstanceState?.getBoolean(KEY_READER_ZOOM_LOADED, false) ?: false
+        currentPreferences = if (savedInstanceState != null) {
+            AppPreferences(
+                theme = ThemePreference.fromWireId(
+                    savedInstanceState.getInt(KEY_PREF_THEME, ThemePreference.SYSTEM.wireId)
+                ),
+                zoom = ZoomState(
+                    savedInstanceState.getFloat(KEY_READER_ZOOM_SCALE, ZoomState.DEFAULT_SCALE)
+                ),
+                readerTypeface = ReaderTypeface.fromWireId(
+                    savedInstanceState.getInt(KEY_PREF_READER_FONT, ReaderTypeface.SANS.wireId)
+                ),
+                editorTypeface = EditorTypeface.fromWireId(
+                    savedInstanceState.getInt(KEY_PREF_EDITOR_FONT, EditorTypeface.SANS.wireId)
+                ),
+                columnWidth = ColumnWidthPreference.fromWireId(
+                    savedInstanceState.getInt(KEY_PREF_COLUMN_WIDTH, ColumnWidthPreference.STANDARD.wireId)
+                )
+            ).canonicalized()
+        } else {
+            val initialTheme = linumApp?.initialThemePreference ?: readerPrefs.loadThemeSyncForColdStart()
+            AppPreferences(theme = initialTheme)
+        }
+        prefsLoaded = savedInstanceState?.getBoolean(KEY_PREFS_LOADED, false) ?: false
+        appVersionName = savedInstanceState?.getString(KEY_APP_VERSION_NAME).orEmpty()
+        cachedRustEngineVersion = savedInstanceState?.getString(KEY_RUST_ENGINE_VERSION).orEmpty()
+        rustEngineVersionStatus = savedInstanceState
+            ?.getString(KEY_RUST_ENGINE_STATUS)
+            ?.let { name -> NativeEngineVersionStatus.entries.firstOrNull { it.name == name } }
+            ?: if (cachedRustEngineVersion.isNotEmpty()) {
+                NativeEngineVersionStatus.AVAILABLE
+            } else {
+                NativeEngineVersionStatus.LOADING
+            }
         pendingRestoreSearchOpen = savedInstanceState?.getBoolean(KEY_SEARCH_OPEN, false) ?: false
         pendingRestoreSearchQuery = savedInstanceState?.getString(KEY_SEARCH_QUERY).orEmpty()
         pendingRestoreSearchCaseSensitive = savedInstanceState?.getBoolean(KEY_SEARCH_CASE_SENSITIVE, false) ?: false
@@ -244,33 +295,72 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         setupWorkspaceView()
+        setupSettingsView()
         setupReaderView()
         setupEditorView()
         surfaceCrossFade = SurfaceCrossFadeController(
             readerSurface = binding.readerContainer,
             editorSurface = binding.editorContainer
         )
-        readerView.setZoom(currentZoom, showBadge = false)
-        editorView.setZoom(currentZoom, showBadge = false)
+        applyPreferencesToDocumentSurfaces(currentPreferences)
+        renderSettingsView()
         setupDocumentChrome()
         applyEdgeToEdgeInsets()
         setupBackNavigation()
         observeWorkspaceState()
 
-        if (!zoomLoaded) {
-            zoomLoadJob = lifecycleScope.launch {
-                val persistedZoom = readerPrefs.loadZoom()
-                zoomLoaded = true
-                if (!userAdjustedZoomInSession &&
-                    !readerView.isPinchActive &&
-                    !editorView.isPinchActive &&
-                    persistedZoom != currentZoom
+        if (!prefsLoaded) {
+            prefsLoadJob = lifecycleScope.launch {
+                val persisted = readerPrefs.loadPreferences()
+                prefsLoaded = true
+                val previous = currentPreferences
+                val pinchActive = readerView.isPinchActive || editorView.isPinchActive
+                val merged = AppPreferences(
+                    theme = if (userEditedTheme) previous.theme else persisted.theme,
+                    zoom = if (userEditedZoom || pinchActive) previous.zoom else persisted.zoom,
+                    readerTypeface = if (userEditedReaderFont) {
+                        previous.readerTypeface
+                    } else {
+                        persisted.readerTypeface
+                    },
+                    editorTypeface = if (userEditedEditorFont) {
+                        previous.editorTypeface
+                    } else {
+                        persisted.editorTypeface
+                    },
+                    columnWidth = if (userEditedColumnWidth) {
+                        previous.columnWidth
+                    } else {
+                        persisted.columnWidth
+                    }
+                ).canonicalized()
+                currentPreferences = merged
+
+                if (!userEditedZoom && !pinchActive && merged.zoom != previous.zoom) {
+                    readerView.setZoom(merged.zoom, showBadge = false)
+                    editorView.setZoom(merged.zoom, showBadge = false)
+                }
+                if (merged.readerTypeface != previous.readerTypeface ||
+                    merged.columnWidth != previous.columnWidth
                 ) {
-                    currentZoom = persistedZoom
-                    readerView.setZoom(persistedZoom, showBadge = false)
-                    editorView.setZoom(persistedZoom, showBadge = false)
+                    readerView.setDisplayPreferences(merged.readerTypeface, merged.columnWidth)
+                }
+                if (merged.editorTypeface != previous.editorTypeface ||
+                    merged.columnWidth != previous.columnWidth
+                ) {
+                    editorView.setDisplayPreferences(merged.editorTypeface, merged.columnWidth)
+                }
+                renderSettingsView()
+                if (!userEditedTheme) {
+                    val desiredNightMode = merged.theme.toAppCompatNightMode()
+                    if (AppCompatDelegate.getDefaultNightMode() != desiredNightMode) {
+                        AppCompatDelegate.setDefaultNightMode(desiredNightMode)
+                    }
                 }
             }
+        }
+        if (isSettingsOpen) {
+            ensureAboutMetadataLoaded()
         }
 
         val restoredFolderUri = savedInstanceState?.getString(KEY_ACTIVE_FOLDER_URI)
@@ -379,9 +469,21 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_SETTINGS_OPEN, isSettingsOpen)
         outState.putString(KEY_DOCUMENT_MODE, currentMode.name)
-        outState.putFloat(KEY_READER_ZOOM_SCALE, currentZoom.clampedScale)
-        outState.putBoolean(KEY_READER_ZOOM_LOADED, zoomLoaded)
+        outState.putInt(KEY_PREF_THEME, currentPreferences.theme.wireId)
+        outState.putFloat(KEY_READER_ZOOM_SCALE, currentPreferences.zoom.clampedScale)
+        outState.putInt(KEY_PREF_READER_FONT, currentPreferences.readerTypeface.wireId)
+        outState.putInt(KEY_PREF_EDITOR_FONT, currentPreferences.editorTypeface.wireId)
+        outState.putInt(KEY_PREF_COLUMN_WIDTH, currentPreferences.columnWidth.wireId)
+        outState.putBoolean(KEY_PREFS_LOADED, prefsLoaded)
+        if (appVersionName.isNotEmpty()) {
+            outState.putString(KEY_APP_VERSION_NAME, appVersionName)
+        }
+        if (cachedRustEngineVersion.isNotEmpty()) {
+            outState.putString(KEY_RUST_ENGINE_VERSION, cachedRustEngineVersion)
+        }
+        outState.putString(KEY_RUST_ENGINE_STATUS, rustEngineVersionStatus.name)
         outState.putBoolean(KEY_SEARCH_OPEN, readerSearchBar.isOpen)
         outState.putString(KEY_SEARCH_QUERY, readerSearchBar.currentQuery)
         outState.putBoolean(KEY_SEARCH_CASE_SENSITIVE, readerSearchBar.isCaseSensitive)
@@ -418,7 +520,8 @@ class MainActivity : AppCompatActivity() {
         activeDialog = null
         activeTocSheet?.dismiss()
         activeTocSheet = null
-        zoomLoadJob?.cancel()
+        prefsLoadJob?.cancel()
+        aboutMetadataJob?.cancel()
         recoveryDebounceJob?.cancel()
         statusUpdateJob?.cancel()
         readerRenderJob?.cancel()
@@ -524,6 +627,138 @@ class MainActivity : AppCompatActivity() {
             }
         )
     }
+
+    private fun setupSettingsView() {
+        settingsView = SettingsHostView(
+            container = binding.settingsContainer,
+            callbacks = object : SettingsCallbacks {
+                override fun onThemeSelected(theme: ThemePreference) {
+                    if (currentPreferences.theme == theme) return
+                    userEditedTheme = true
+                    currentPreferences = currentPreferences.copy(theme = theme)
+                    renderSettingsView()
+                    persistPreferencesUpdate { it.copy(theme = theme) }
+                    AppCompatDelegate.setDefaultNightMode(theme.toAppCompatNightMode())
+                }
+
+                override fun onZoomChanged(zoom: ZoomState) {
+                    if (!prefsLoaded) return
+                    val normalized = ZoomState(zoom.clampedScale)
+                    if (currentPreferences.zoom == normalized) return
+                    userEditedZoom = true
+                    currentPreferences = currentPreferences.copy(zoom = normalized)
+                    readerView.setZoom(normalized, showBadge = false)
+                    editorView.setZoom(normalized, showBadge = false)
+                    renderSettingsView()
+                    persistPreferencesUpdate { it.copy(zoom = normalized) }
+                }
+
+                override fun onReaderTypefaceSelected(typeface: ReaderTypeface) {
+                    if (currentPreferences.readerTypeface == typeface) return
+                    userEditedReaderFont = true
+                    currentPreferences = currentPreferences.copy(readerTypeface = typeface)
+                    readerView.setDisplayPreferences(typeface, currentPreferences.columnWidth)
+                    renderSettingsView()
+                    persistPreferencesUpdate { it.copy(readerTypeface = typeface) }
+                }
+
+                override fun onEditorTypefaceSelected(typeface: EditorTypeface) {
+                    if (currentPreferences.editorTypeface == typeface) return
+                    userEditedEditorFont = true
+                    currentPreferences = currentPreferences.copy(editorTypeface = typeface)
+                    editorView.setDisplayPreferences(typeface, currentPreferences.columnWidth)
+                    renderSettingsView()
+                    persistPreferencesUpdate { it.copy(editorTypeface = typeface) }
+                }
+
+                override fun onColumnWidthSelected(columnWidth: ColumnWidthPreference) {
+                    if (currentPreferences.columnWidth == columnWidth) return
+                    userEditedColumnWidth = true
+                    currentPreferences = currentPreferences.copy(columnWidth = columnWidth)
+                    readerView.setDisplayPreferences(currentPreferences.readerTypeface, columnWidth)
+                    editorView.setDisplayPreferences(currentPreferences.editorTypeface, columnWidth)
+                    renderSettingsView()
+                    persistPreferencesUpdate { it.copy(columnWidth = columnWidth) }
+                }
+            }
+        )
+    }
+
+    private fun applyPreferencesToDocumentSurfaces(prefs: AppPreferences) {
+        readerView.setZoom(prefs.zoom, showBadge = false)
+        readerView.setDisplayPreferences(prefs.readerTypeface, prefs.columnWidth)
+        editorView.setZoom(prefs.zoom, showBadge = false)
+        editorView.setDisplayPreferences(prefs.editorTypeface, prefs.columnWidth)
+    }
+
+    private fun renderSettingsView() {
+        settingsView.render(
+            SettingsUiState(
+                preferences = currentPreferences,
+                preferencesLoaded = prefsLoaded,
+                appVersionName = appVersionName,
+                rustEngineVersion = cachedRustEngineVersion,
+                rustEngineStatus = rustEngineVersionStatus
+            )
+        )
+    }
+
+    private fun openSettingsScreen() {
+        if (activeDocument != null || isSettingsOpen) return
+        openDocumentJob?.cancel()
+        isSettingsOpen = true
+        renderSettingsView()
+        ensureAboutMetadataLoaded()
+        renderScreenVisibility()
+    }
+
+    private fun closeSettingsScreen() {
+        if (!isSettingsOpen) return
+        isSettingsOpen = false
+        renderScreenVisibility()
+    }
+
+    private fun ensureAboutMetadataLoaded() {
+        val needsAppVer = appVersionName.isEmpty()
+        val needsRustVer = rustEngineVersionStatus == NativeEngineVersionStatus.LOADING
+        if ((!needsAppVer && !needsRustVer) || aboutMetadataJob?.isActive == true) return
+        aboutMetadataJob = lifecycleScope.launch {
+            val (resolvedAppVer, resolvedRustVer, resolvedStatus) = withContext(Dispatchers.Default) {
+                val appVer = if (needsAppVer) resolveAppVersionName() else appVersionName
+                val rustPair = if (needsRustVer) {
+                    try {
+                        LinumNativeBridge.engineVersion() to NativeEngineVersionStatus.AVAILABLE
+                    } catch (_: UnsatisfiedLinkError) {
+                        "" to NativeEngineVersionStatus.UNAVAILABLE
+                    } catch (_: RuntimeException) {
+                        "" to NativeEngineVersionStatus.UNAVAILABLE
+                    }
+                } else {
+                    cachedRustEngineVersion to rustEngineVersionStatus
+                }
+                Triple(appVer, rustPair.first, rustPair.second)
+            }
+            appVersionName = resolvedAppVer
+            cachedRustEngineVersion = resolvedRustVer
+            rustEngineVersionStatus = resolvedStatus
+            renderSettingsView()
+        }
+    }
+
+    private fun persistPreferencesUpdate(transform: (AppPreferences) -> AppPreferences) {
+        val persistScope = (application as? LinumApplication)?.appIoScope ?: lifecycleScope
+        readerPrefs.enqueuePreferencesUpdate(persistScope, transform)
+    }
+
+    private fun resolveAppVersionName(): String = runCatching {
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0)
+        }
+        info.versionName.orEmpty()
+    }.getOrDefault("")
 
     private fun setupReaderView() {
         readerView = ReaderHostView(
@@ -732,16 +967,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onSurfaceZoomChanged(zoom: ZoomState, fromReader: Boolean) {
-        userAdjustedZoomInSession = true
-        zoomLoaded = true
-        currentZoom = zoom
+        val normalized = ZoomState(zoom.clampedScale)
+        userEditedZoom = true
+        currentPreferences = currentPreferences.copy(zoom = normalized)
         if (fromReader) {
-            editorView.setZoom(zoom, showBadge = false)
+            editorView.setZoom(normalized, showBadge = false)
         } else {
-            readerView.setZoom(zoom, showBadge = false)
+            readerView.setZoom(normalized, showBadge = false)
         }
-        val persistScope = (application as? LinumApplication)?.appIoScope ?: lifecycleScope
-        readerPrefs.enqueueZoomSave(zoom, persistScope)
+        renderSettingsView()
+        persistPreferencesUpdate { it.copy(zoom = normalized) }
     }
 
     private fun captureCurrentDocumentAnchor(): ScrollAnchor? {
@@ -1000,7 +1235,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupDocumentChrome() {
-        binding.backToWorkspaceButton.setOnClickListener { handleBackFromDocument() }
+        binding.backToWorkspaceButton.setOnClickListener {
+            if (activeDocument != null) {
+                handleBackFromDocument()
+            } else if (isSettingsOpen) {
+                closeSettingsScreen()
+            }
+        }
+
+        binding.settingsButton.setOnClickListener { button ->
+            button.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            openSettingsScreen()
+        }
 
         binding.searchButton.setOnClickListener { button ->
             button.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -1048,6 +1294,10 @@ class MainActivity : AppCompatActivity() {
                     handleBackFromDocument()
                     return
                 }
+                if (isSettingsOpen) {
+                    closeSettingsScreen()
+                    return
+                }
                 val activeFolder = workspaceController.state.value.activeFolder
                 if (activeFolder != null && activeFolder.canNavigateUp) {
                     lifecycleScope.launch { workspaceController.navigateUpInFolder() }
@@ -1059,7 +1309,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateBackCallbackEnabled() {
         val canNavigateUpFolder = workspaceController.state.value.activeFolder?.canNavigateUp == true
-        backCallback.isEnabled = (activeDocument != null || canNavigateUpFolder)
+        backCallback.isEnabled = (activeDocument != null || isSettingsOpen || canNavigateUpFolder)
     }
 
     private fun observeWorkspaceState() {
@@ -1092,6 +1342,7 @@ class MainActivity : AppCompatActivity() {
                 right = topBarInitialRight + safeInsets.right
             )
             workspaceView.applyInsets(safeInsets.left, safeInsets.right, bottomInset)
+            settingsView.applyInsets(safeInsets.left, safeInsets.right, bottomInset)
             binding.documentContainer.updatePadding(
                 left = safeInsets.left,
                 right = safeInsets.right,
@@ -1327,6 +1578,7 @@ class MainActivity : AppCompatActivity() {
         if (activeDocument != null) {
             flushActiveAnchorAsync()
         }
+        isSettingsOpen = false
         activeTocSheet?.dismiss()
         activeTocSheet = null
         clearSearchState(closeBar = true)
@@ -1353,21 +1605,31 @@ class MainActivity : AppCompatActivity() {
     private fun renderScreenVisibility() {
         val doc = activeDocument
         val hasDoc = doc != null
+        val showSettings = !hasDoc && isSettingsOpen
+        val showWorkspace = !hasDoc && !showSettings
+        val showBackArrow = hasDoc || showSettings
         val showReadTools = hasDoc && currentMode == DocumentMode.READ
-        binding.workspaceContainer.isVisible = !hasDoc
+        binding.workspaceContainer.isVisible = showWorkspace
+        binding.settingsContainer.isVisible = showSettings
+        val targetSettingsPaneTitle = if (showSettings) getString(SettingsR.string.settings_title) else null
+        if (ViewCompat.getAccessibilityPaneTitle(binding.settingsContainer)?.toString() != targetSettingsPaneTitle) {
+            ViewCompat.setAccessibilityPaneTitle(binding.settingsContainer, targetSettingsPaneTitle)
+        }
         binding.documentContainer.isVisible = hasDoc
-        binding.backToWorkspaceButton.isVisible = hasDoc
+        binding.backToWorkspaceButton.isVisible = showBackArrow
+        binding.settingsButton.isVisible = showWorkspace
         binding.searchButton.isVisible = showReadTools
         binding.tocButton.isVisible = showReadTools
         binding.saveButton.isVisible =
             hasDoc && (currentMode == DocumentMode.EDIT || doc.isDirty || doc.uriString == null)
         binding.modeToggleButton.isVisible = hasDoc
-        if (!hasDoc) {
-            binding.titleText.setText(R.string.app_name)
+        when {
+            showSettings -> binding.titleText.setText(SettingsR.string.settings_title)
+            showWorkspace -> binding.titleText.setText(R.string.app_name)
         }
         // Align "Linum MD" with the 20 dp page margin (4 dp topBar padding + 16 dp marginStart)
-        // when the back arrow is hidden; keep a compact 4 dp gap after the back arrow in documents.
-        val targetStartMarginPx = if (hasDoc) {
+        // when the back arrow is hidden; keep a compact 4 dp gap after the back arrow otherwise.
+        val targetStartMarginPx = if (showBackArrow) {
             (TITLE_MARGIN_WITH_BACK_DP * resources.displayMetrics.density + 0.5f).toInt()
         } else {
             (TITLE_MARGIN_WORKSPACE_DP * resources.displayMetrics.density + 0.5f).toInt()
@@ -1431,7 +1693,7 @@ class MainActivity : AppCompatActivity() {
                 ModeSwitchPlanner.planSwitchToRead(
                     editRevision = doc.editRevision,
                     lastRenderedReaderRevision = doc.lastRenderedReaderRevision,
-                    zoomLoaded = zoomLoaded,
+                    zoomLoaded = prefsLoaded,
                     hasPendingSearchRestore = pendingRestoreSearchOpen
                 )
             ) {
@@ -1538,8 +1800,8 @@ class MainActivity : AppCompatActivity() {
             val result = withContext(Dispatchers.Default) {
                 parseBlocksAndFooter(session, contentSnapshot, readOnly)
             }
-            // Wait for the 12-byte zoom preference read to avoid a 100% -> persisted zoom flash on cold launch.
-            zoomLoadJob?.join()
+            // Wait for the 28-byte preferences read to avoid a default -> persisted style flash on cold launch.
+            prefsLoadJob?.join()
             if (result.sessionClosed || activeDocument !== doc || currentMode != DocumentMode.READ) {
                 return@launch
             }
@@ -1949,9 +2211,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val KEY_SETTINGS_OPEN: String = "linum.settings_open"
         private const val KEY_DOCUMENT_MODE: String = "linum.document_mode"
+        private const val KEY_PREF_THEME: String = "linum.pref_theme"
         private const val KEY_READER_ZOOM_SCALE: String = "linum.reader_zoom_scale"
-        private const val KEY_READER_ZOOM_LOADED: String = "linum.reader_zoom_loaded"
+        private const val KEY_PREF_READER_FONT: String = "linum.pref_reader_font"
+        private const val KEY_PREF_EDITOR_FONT: String = "linum.pref_editor_font"
+        private const val KEY_PREF_COLUMN_WIDTH: String = "linum.pref_column_width"
+        private const val KEY_PREFS_LOADED: String = "linum.prefs_loaded"
+        private const val KEY_APP_VERSION_NAME: String = "linum.app_version_name"
+        private const val KEY_RUST_ENGINE_VERSION: String = "linum.rust_engine_version"
+        private const val KEY_RUST_ENGINE_STATUS: String = "linum.rust_engine_status"
         private const val KEY_SEARCH_OPEN: String = "linum.search_open"
         private const val KEY_SEARCH_QUERY: String = "linum.search_query"
         private const val KEY_SEARCH_CASE_SENSITIVE: String = "linum.search_case_sensitive"

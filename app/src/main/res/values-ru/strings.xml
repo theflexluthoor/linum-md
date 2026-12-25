@@ -4,6 +4,7 @@
   <string name="mode_read">Чтение</string>
   <string name="mode_edit">Правка</string>
   <string name="doc_back_to_workspace_cd">Назад к файлам</string>
+  <string name="settings_open_cd">Настройки</string>
   <string name="doc_search_cd">Поиск по документу</string>
   <string name="doc_toc_cd">Оглавление</string>
   <string name="doc_save_cd">Сохранить документ (удержание – Сохранить как)</string>

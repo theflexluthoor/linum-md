@@ -4,6 +4,7 @@
   <string name="mode_read">Reading</string>
   <string name="mode_edit">Editing</string>
   <string name="doc_back_to_workspace_cd">Back to workspace</string>
+  <string name="settings_open_cd">Settings</string>
   <string name="doc_search_cd">Find in document</string>
   <string name="doc_toc_cd">Table of contents</string>
   <string name="doc_save_cd">Save document (hold for Save As)</string>
