@@ -24,7 +24,13 @@
   <string name="doc_unsaved_save">Save</string>
   <string name="doc_unsaved_discard">Discard</string>
   <string name="doc_unsaved_cancel">Cancel</string>
+  <string name="doc_link_blocked">Link blocked for safety – only web, email, and heading links are allowed.</string>
+  <string name="doc_link_no_app">No app installed to open this link.</string>
+  <string name="doc_switch_to_edit_cd">Switch to editing mode</string>
+  <string name="doc_switch_to_read_cd">Switch to reading mode</string>
+  <string name="doc_render_fallback_warning">Document is too large or complex for formatted view – displaying plain text.</string>
   <string name="engine_status_template">Rust Core v%1$s  |  %2$d lines  |  %3$d blocks</string>
+  <string name="engine_status_fallback">Plain-text fallback  |  %1$d lines</string>
   <string name="engine_status_readonly_suffix">  |  Read-only</string>
   <string name="engine_load_error">Native Rust core unavailable for this device ABI.</string>
 </resources>

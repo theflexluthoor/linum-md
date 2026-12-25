@@ -86,25 +86,12 @@
     android:orientation="vertical"
     android:visibility="gone">
 
-    <!-- Read-only canvas (protects against accidental edits) -->
-    <ScrollView
-      android:id="@+id/readScrollView"
+    <!-- High-speed virtualized Read-only Markdown surface (RecyclerView + StaticLayout) -->
+    <FrameLayout
+      android:id="@+id/readerContainer"
       android:layout_width="match_parent"
       android:layout_height="0dp"
-      android:layout_weight="1"
-      android:clipToPadding="false"
-      android:paddingHorizontal="@dimen/linum_page_horizontal_padding"
-      android:paddingVertical="20dp">
-
-      <TextView
-        android:id="@+id/readDocumentText"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:lineSpacingMultiplier="1.55"
-        android:textColor="?attr/linumDocText"
-        android:textIsSelectable="true"
-        android:textSize="@dimen/linum_body_text_size" />
-    </ScrollView>
+      android:layout_weight="1" />
 
     <!-- Editable canvas (incremental UTF-16 sync to Rust DocumentSession + RecoveryJournal) -->
     <EditText

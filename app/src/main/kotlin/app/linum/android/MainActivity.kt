@@ -1,5 +1,6 @@
 package app.linum.android
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -27,10 +28,14 @@ import app.linum.core.model.LoadedDocument
 import app.linum.core.model.PinnedFolder
 import app.linum.core.model.RecentDocument
 import app.linum.core.model.RecoverySnapshot
+import app.linum.core.model.RenderBlock
+import app.linum.core.model.ScrollAnchor
 import app.linum.core.nativebridge.LinumNativeBridge
 import app.linum.core.nativebridge.NativeDocumentSession
 import app.linum.core.storage.RecoveryJournal
 import app.linum.core.storage.SafDocumentStorage
+import app.linum.feature.reader.ReaderCallbacks
+import app.linum.feature.reader.ReaderHostView
 import app.linum.feature.workspace.FolderBreadcrumb
 import app.linum.feature.workspace.WorkspaceCallbacks
 import app.linum.feature.workspace.WorkspaceController
@@ -55,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var storage: SafDocumentStorage
     private lateinit var workspaceController: WorkspaceController
     private lateinit var workspaceView: WorkspaceHostView
+    private lateinit var readerView: ReaderHostView
     private lateinit var backCallback: OnBackPressedCallback
 
     private var activeDocument: ActiveDocumentState? = null
@@ -62,6 +68,7 @@ class MainActivity : AppCompatActivity() {
     private var suppressEditorChanges: Boolean = false
     private var recoveryDebounceJob: Job? = null
     private var statusUpdateJob: Job? = null
+    private var readerRenderJob: Job? = null
     private var openDocumentJob: Job? = null
     private var saveJob: Job? = null
     private var activeDialog: AlertDialog? = null
@@ -78,7 +85,8 @@ class MainActivity : AppCompatActivity() {
         val session: NativeDocumentSession?,
         var content: String,
         var isDirty: Boolean,
-        var editRevision: Long = 0L
+        var editRevision: Long = 0L,
+        var lastAnchor: ScrollAnchor = ScrollAnchor(lineIndex = 0)
     )
 
     private val openFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -175,6 +183,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         setupWorkspaceView()
+        setupReaderView()
         setupDocumentChrome()
         applyEdgeToEdgeInsets()
         setupBackNavigation()
@@ -226,6 +235,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        flushActiveAnchorAsync()
         flushDirtyDocumentToRecoveryAsync()
         super.onStop()
     }
@@ -237,11 +247,16 @@ class MainActivity : AppCompatActivity() {
         outState.putBoolean(KEY_PENDING_SAVE_AS_AFTER, pendingSaveAsAfterAction)
 
         activeDocument?.let { doc ->
+            if (currentMode == DocumentMode.READ) {
+                readerView.captureScrollAnchor()?.let { doc.lastAnchor = it }
+            }
             doc.uriString?.let { outState.putString(KEY_ACTIVE_DOC_URI, it) }
             outState.putString(KEY_ACTIVE_DOC_NAME, doc.displayName)
             outState.putString(KEY_ACTIVE_DOC_RECOVERY_KEY, doc.recoveryKey)
             outState.putBoolean(KEY_ACTIVE_DOC_DIRTY, doc.isDirty)
             outState.putBoolean(KEY_ACTIVE_DOC_READ_ONLY, doc.isReadOnly)
+            outState.putInt(KEY_ACTIVE_DOC_ANCHOR_LINE, doc.lastAnchor.lineIndex)
+            outState.putFloat(KEY_ACTIVE_DOC_ANCHOR_FRAC, doc.lastAnchor.lineProgressFraction)
         }
         workspaceController.state.value.activeFolder?.let { active ->
             outState.putString(KEY_ACTIVE_FOLDER_URI, active.folder.treeUriString)
@@ -258,9 +273,11 @@ class MainActivity : AppCompatActivity() {
         activeDialog = null
         recoveryDebounceJob?.cancel()
         statusUpdateJob?.cancel()
+        readerRenderJob?.cancel()
         openDocumentJob?.cancel()
-        activeDocument?.session?.close()
+        val closingSession = activeDocument?.session
         activeDocument = null
+        closeSessionAsync(closingSession)
         super.onDestroy()
     }
 
@@ -338,7 +355,8 @@ class MainActivity : AppCompatActivity() {
                         uri = Uri.parse(document.uriString),
                         parentFolderName = document.parentFolderName,
                         initialMode = DocumentMode.READ,
-                        recordInRecents = true
+                        recordInRecents = true,
+                        initialAnchor = document.lastAnchor
                     )
                 }
 
@@ -355,6 +373,36 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         )
+    }
+
+    private fun setupReaderView() {
+        readerView = ReaderHostView(
+            container = binding.readerContainer,
+            callbacks = object : ReaderCallbacks {
+                override fun onExternalWebLinkClicked(url: String) = launchSafeViewIntent(url)
+
+                override fun onEmailLinkClicked(mailtoUrl: String) = launchSafeViewIntent(mailtoUrl)
+
+                override fun onLinkBlocked(rawTarget: String) {
+                    showSnackbar(getString(R.string.doc_link_blocked))
+                }
+            }
+        )
+    }
+
+    private fun launchSafeViewIntent(url: String) {
+        try {
+            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+            }
+            startActivity(viewIntent)
+        } catch (_: ActivityNotFoundException) {
+            showSnackbar(getString(R.string.doc_link_no_app))
+        } catch (_: SecurityException) {
+            showSnackbar(getString(R.string.doc_link_blocked))
+        } catch (_: IllegalArgumentException) {
+            showSnackbar(getString(R.string.doc_link_blocked))
+        }
     }
 
     private fun setupDocumentChrome() {
@@ -485,19 +533,23 @@ class MainActivity : AppCompatActivity() {
         val restoredUri = savedInstanceState.getString(KEY_ACTIVE_DOC_URI)
         val restoredRecoveryKey = savedInstanceState.getString(KEY_ACTIVE_DOC_RECOVERY_KEY)
         val restoredDirty = savedInstanceState.getBoolean(KEY_ACTIVE_DOC_DIRTY, false)
+        val anchorLine = savedInstanceState.getInt(KEY_ACTIVE_DOC_ANCHOR_LINE, 0).coerceAtLeast(0)
+        val anchorFrac = savedInstanceState.getFloat(KEY_ACTIVE_DOC_ANCHOR_FRAC, 0f).coerceIn(0f, 1f)
+        val restoredAnchor = ScrollAnchor(anchorLine, anchorFrac)
 
         when {
             restoredDirty && restoredRecoveryKey != null -> {
                 lifecycleScope.launch {
                     val snap = storage.findRecoverySnapshot(restoredRecoveryKey)
                     if (snap != null) {
-                        openRecoveredSnapshot(snap, initialMode = currentMode)
+                        openRecoveredSnapshot(snap, initialMode = currentMode, initialAnchor = restoredAnchor)
                     } else if (restoredUri != null) {
                         openDocumentByUri(
                             uri = Uri.parse(restoredUri),
                             parentFolderName = null,
                             initialMode = currentMode,
-                            recordInRecents = false
+                            recordInRecents = false,
+                            initialAnchor = restoredAnchor
                         )
                     } else {
                         renderScreenVisibility()
@@ -509,7 +561,8 @@ class MainActivity : AppCompatActivity() {
                 uri = Uri.parse(restoredUri),
                 parentFolderName = null,
                 initialMode = currentMode,
-                recordInRecents = false
+                recordInRecents = false,
+                initialAnchor = restoredAnchor
             )
 
             else -> renderScreenVisibility()
@@ -562,7 +615,8 @@ class MainActivity : AppCompatActivity() {
         uri: Uri,
         parentFolderName: String?,
         initialMode: DocumentMode,
-        recordInRecents: Boolean
+        recordInRecents: Boolean,
+        initialAnchor: ScrollAnchor = ScrollAnchor(lineIndex = 0)
     ) {
         val uriString = uri.toString()
         openDocumentJob?.cancel()
@@ -580,7 +634,7 @@ class MainActivity : AppCompatActivity() {
                         workspaceController.refresh()
                     }
                     if (existingDraft != null && existingDraft.content != loaded.content) {
-                        promptRestoreOrOpenDisk(existingDraft, loaded, initialMode)
+                        promptRestoreOrOpenDisk(existingDraft, loaded, initialMode, initialAnchor)
                     } else {
                         if (existingDraft != null) {
                             storage.clearRecoverySnapshot(existingDraft.key)
@@ -592,7 +646,12 @@ class MainActivity : AppCompatActivity() {
                         } else {
                             loaded
                         }
-                        openLoadedDocument(safeLoaded, initialMode = initialMode, dirty = false)
+                        openLoadedDocument(
+                            loaded = safeLoaded,
+                            initialMode = initialMode,
+                            dirty = false,
+                            initialAnchor = initialAnchor
+                        )
                     }
                 },
                 onFailure = { err ->
@@ -605,27 +664,37 @@ class MainActivity : AppCompatActivity() {
     private fun promptRestoreOrOpenDisk(
         draft: RecoverySnapshot,
         diskLoaded: LoadedDocument,
-        initialMode: DocumentMode
+        initialMode: DocumentMode,
+        initialAnchor: ScrollAnchor
     ) {
         showTrackedDialog(
             MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.doc_recovery_prompt_title)
                 .setMessage(getString(R.string.doc_recovery_prompt_message, diskLoaded.displayName))
                 .setPositiveButton(R.string.doc_recovery_prompt_restore) { _, _ ->
-                    openRecoveredSnapshot(draft, initialMode = DocumentMode.EDIT)
+                    openRecoveredSnapshot(draft, initialMode = DocumentMode.EDIT, initialAnchor = initialAnchor)
                 }
                 .setNegativeButton(R.string.doc_recovery_prompt_disk) { _, _ ->
                     lifecycleScope.launch {
                         storage.clearRecoverySnapshot(draft.key)
                         workspaceController.refresh()
-                        openLoadedDocument(diskLoaded, initialMode = initialMode, dirty = false)
+                        openLoadedDocument(
+                            loaded = diskLoaded,
+                            initialMode = initialMode,
+                            dirty = false,
+                            initialAnchor = initialAnchor
+                        )
                     }
                 }
                 .show()
         )
     }
 
-    private fun openRecoveredSnapshot(snapshot: RecoverySnapshot, initialMode: DocumentMode = DocumentMode.EDIT) {
+    private fun openRecoveredSnapshot(
+        snapshot: RecoverySnapshot,
+        initialMode: DocumentMode = DocumentMode.EDIT,
+        initialAnchor: ScrollAnchor = ScrollAnchor(lineIndex = 0)
+    ) {
         openDocumentJob?.cancel()
         openDocumentJob = lifecycleScope.launch {
             val readOnly = snapshot.targetUriString?.let { !storage.isWritableDocument(it) } ?: false
@@ -638,14 +707,20 @@ class MainActivity : AppCompatActivity() {
                     recoveryKey = snapshot.key,
                     session = session,
                     content = snapshot.content,
-                    isDirty = true
+                    isDirty = true,
+                    lastAnchor = initialAnchor
                 ),
                 mode = initialMode
             )
         }
     }
 
-    private suspend fun openLoadedDocument(loaded: LoadedDocument, initialMode: DocumentMode, dirty: Boolean) {
+    private suspend fun openLoadedDocument(
+        loaded: LoadedDocument,
+        initialMode: DocumentMode,
+        dirty: Boolean,
+        initialAnchor: ScrollAnchor = ScrollAnchor(lineIndex = 0)
+    ) {
         val session = openNativeSessionAsync(loaded.content)
         val key = RecoveryJournal.keyForUri(loaded.uriString)
         replaceActiveDocument(
@@ -656,7 +731,8 @@ class MainActivity : AppCompatActivity() {
                 recoveryKey = key,
                 session = session,
                 content = loaded.content,
-                isDirty = dirty
+                isDirty = dirty,
+                lastAnchor = initialAnchor
             ),
             mode = initialMode
         )
@@ -668,21 +744,28 @@ class MainActivity : AppCompatActivity() {
         }
 
     private fun replaceActiveDocument(nextDoc: ActiveDocumentState, mode: DocumentMode) {
+        if (activeDocument != null) {
+            flushActiveAnchorAsync()
+        }
         recoveryDebounceJob?.cancel()
         statusUpdateJob?.cancel()
-        activeDocument?.session?.close()
+        readerRenderJob?.cancel()
+        readerView.submitBlocks(emptyList())
+        val previousSession = activeDocument?.session
         activeDocument = nextDoc
         currentMode = mode
+        closeSessionAsync(previousSession)
 
         suppressEditorChanges = true
-        binding.readDocumentText.text = nextDoc.content
         binding.editDocumentInput.setText(nextDoc.content)
         suppressEditorChanges = false
 
         renderScreenVisibility()
         updateDocumentHeader()
-        updateDocumentModeUi(animate = false)
-        scheduleEngineStatusRefresh(nextDoc, immediate = true)
+        updateDocumentModeUi(animate = false, captureReaderAnchor = false)
+        if (mode == DocumentMode.EDIT) {
+            scheduleEngineStatusRefresh(nextDoc, immediate = true)
+        }
     }
 
     private fun renderScreenVisibility() {
@@ -708,18 +791,29 @@ class MainActivity : AppCompatActivity() {
         binding.saveButton.alpha = if (doc.isDirty || doc.uriString == null) 1.0f else 0.55f
     }
 
-    private fun updateDocumentModeUi(animate: Boolean) {
+    private fun updateDocumentModeUi(animate: Boolean, captureReaderAnchor: Boolean = true) {
         val doc = activeDocument ?: return
         val isRead = currentMode == DocumentMode.READ
         binding.modeToggleButton.setText(if (isRead) R.string.mode_read else R.string.mode_edit)
+        binding.modeToggleButton.contentDescription = getString(
+            if (isRead) R.string.doc_switch_to_edit_cd else R.string.doc_switch_to_read_cd
+        )
 
         if (isRead) {
+            statusUpdateJob?.cancel()
             hideKeyboard()
-            binding.readDocumentText.text = doc.content
+            renderDocumentIntoReader(doc)
+        } else {
+            readerRenderJob?.cancel()
+            if (captureReaderAnchor) {
+                readerView.captureScrollAnchor()?.let { doc.lastAnchor = it }
+            }
         }
-        val showView = if (isRead) binding.readScrollView else binding.editDocumentInput
-        val hideView = if (isRead) binding.editDocumentInput else binding.readScrollView
+        val showView = if (isRead) binding.readerContainer else binding.editDocumentInput
+        val hideView = if (isRead) binding.editDocumentInput else binding.readerContainer
 
+        showView.animate().cancel()
+        hideView.animate().cancel()
         hideView.isVisible = false
         showView.isVisible = true
         if (animate) {
@@ -731,6 +825,101 @@ class MainActivity : AppCompatActivity() {
         } else {
             showView.alpha = 1f
         }
+    }
+
+    private data class ReaderParseResult(
+        val blocks: List<RenderBlock>,
+        val footer: String,
+        val usedFallback: Boolean = false,
+        val sessionClosed: Boolean = false
+    )
+
+    private fun renderDocumentIntoReader(doc: ActiveDocumentState) {
+        readerRenderJob?.cancel()
+        val session = doc.session
+        val contentSnapshot = doc.content
+        val anchor = doc.lastAnchor
+        val readOnly = doc.isReadOnly
+        val revision = doc.editRevision
+        readerRenderJob = lifecycleScope.launch {
+            val result = withContext(Dispatchers.Default) {
+                parseBlocksAndFooter(session, contentSnapshot, readOnly)
+            }
+            if (result.sessionClosed ||
+                activeDocument !== doc ||
+                currentMode != DocumentMode.READ ||
+                doc.editRevision != revision
+            ) {
+                return@launch
+            }
+            readerView.submitBlocks(result.blocks, restoreAnchor = anchor)
+            if (result.footer.isNotEmpty()) {
+                binding.engineStatusText.text = result.footer
+            }
+            if (result.usedFallback) {
+                showSnackbar(getString(R.string.doc_render_fallback_warning))
+            }
+        }
+    }
+
+    private fun parseBlocksAndFooter(
+        session: NativeDocumentSession?,
+        contentSnapshot: String,
+        isReadOnly: Boolean
+    ): ReaderParseResult = try {
+        val version = LinumNativeBridge.engineVersion()
+        val blocks: List<RenderBlock>
+        val lines: Int
+        if (session != null) {
+            lines = session.status().lineCount
+            blocks = session.parseRenderBlocks()
+        } else {
+            blocks = LinumNativeBridge.parseMarkdownBlocks(contentSnapshot)
+            lines = LinumNativeBridge.summarizeDocument(contentSnapshot).lineCount
+        }
+        val base = getString(R.string.engine_status_template, version, lines, blocks.size)
+        val footer = if (isReadOnly) base + getString(R.string.engine_status_readonly_suffix) else base
+        ReaderParseResult(blocks = blocks, footer = footer)
+    } catch (_: UnsatisfiedLinkError) {
+        buildPlainTextFallback(
+            contentSnapshot = contentSnapshot,
+            footer = getString(R.string.engine_load_error),
+            usedFallback = false
+        )
+    } catch (err: IllegalStateException) {
+        if (session != null && err.message?.contains("already closed") == true) {
+            ReaderParseResult(blocks = emptyList(), footer = "", sessionClosed = true)
+        } else {
+            val lineCount = contentSnapshot.count { it == '\n' } + 1
+            val base = getString(R.string.engine_status_fallback, lineCount)
+            val footer = if (isReadOnly) base + getString(R.string.engine_status_readonly_suffix) else base
+            buildPlainTextFallback(contentSnapshot, footer, usedFallback = true)
+        }
+    } catch (_: IllegalArgumentException) {
+        val lineCount = contentSnapshot.count { it == '\n' } + 1
+        val base = getString(R.string.engine_status_fallback, lineCount)
+        val footer = if (isReadOnly) base + getString(R.string.engine_status_readonly_suffix) else base
+        buildPlainTextFallback(contentSnapshot, footer, usedFallback = true)
+    }
+
+    private fun buildPlainTextFallback(
+        contentSnapshot: String,
+        footer: String,
+        usedFallback: Boolean
+    ): ReaderParseResult {
+        val endLine = contentSnapshot.count { it == '\n' }
+        val blocks = if (contentSnapshot.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(
+                RenderBlock.Paragraph(
+                    startLine = 0,
+                    endLine = endLine,
+                    text = contentSnapshot
+                )
+            )
+        }
+        return ReaderParseResult(blocks = blocks, footer = footer, usedFallback = usedFallback)
     }
 
     private fun applyIncrementalEditToSession(
@@ -762,7 +951,7 @@ class MainActivity : AppCompatActivity() {
             val statusText = withContext(Dispatchers.Default) {
                 computeEngineStatusString(session, contentSnapshot, readOnly)
             }
-            if (activeDocument === doc) {
+            if (activeDocument === doc && currentMode == DocumentMode.EDIT && statusText.isNotEmpty()) {
                 binding.engineStatusText.text = statusText
             }
         }
@@ -785,8 +974,15 @@ class MainActivity : AppCompatActivity() {
             }
         } catch (_: UnsatisfiedLinkError) {
             getString(R.string.engine_load_error)
-        } catch (_: IllegalStateException) {
-            return ""
+        } catch (err: IllegalStateException) {
+            if (session != null && err.message?.contains("already closed") == true) {
+                return ""
+            }
+            val lineCount = contentSnapshot.count { it == '\n' } + 1
+            getString(R.string.engine_status_fallback, lineCount)
+        } catch (_: IllegalArgumentException) {
+            val lineCount = contentSnapshot.count { it == '\n' } + 1
+            getString(R.string.engine_status_fallback, lineCount)
         }
         return if (isReadOnly) {
             baseStatus + getString(R.string.engine_status_readonly_suffix)
@@ -896,14 +1092,40 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun flushActiveAnchorAsync() {
+        val doc = activeDocument ?: return
+        val uriString = doc.uriString ?: return
+        if (currentMode == DocumentMode.READ) {
+            readerView.captureScrollAnchor()?.let { doc.lastAnchor = it }
+        }
+        val anchor = doc.lastAnchor
+        (application as? LinumApplication)?.appIoScope?.launch {
+            storage.updateRecentAnchor(uriString, anchor)
+        }
+    }
+
     private fun closeActiveDocumentToWorkspace() {
+        flushActiveAnchorAsync()
         hideKeyboard()
         recoveryDebounceJob?.cancel()
         statusUpdateJob?.cancel()
-        activeDocument?.session?.close()
+        readerRenderJob?.cancel()
+        readerView.submitBlocks(emptyList())
+        val closingSession = activeDocument?.session
         activeDocument = null
+        closeSessionAsync(closingSession)
         renderScreenVisibility()
         lifecycleScope.launch { workspaceController.refresh() }
+    }
+
+    private fun closeSessionAsync(session: NativeDocumentSession?) {
+        if (session == null) return
+        val scope = (application as? LinumApplication)?.appIoScope
+        if (scope != null) {
+            scope.launch(Dispatchers.Default) { session.close() }
+        } else {
+            session.close()
+        }
     }
 
     private fun hideKeyboard() {
@@ -932,6 +1154,8 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_ACTIVE_DOC_RECOVERY_KEY: String = "linum.active_doc_recovery_key"
         private const val KEY_ACTIVE_DOC_DIRTY: String = "linum.active_doc_dirty"
         private const val KEY_ACTIVE_DOC_READ_ONLY: String = "linum.active_doc_read_only"
+        private const val KEY_ACTIVE_DOC_ANCHOR_LINE: String = "linum.active_doc_anchor_line"
+        private const val KEY_ACTIVE_DOC_ANCHOR_FRAC: String = "linum.active_doc_anchor_frac"
         private const val KEY_PENDING_CREATE_KEY: String = "linum.pending_create_key"
         private const val KEY_PENDING_SAVE_AS_AFTER: String = "linum.pending_save_as_after"
         private const val KEY_ACTIVE_FOLDER_URI: String = "linum.active_folder_uri"

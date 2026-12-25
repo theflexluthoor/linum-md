@@ -24,7 +24,13 @@
   <string name="doc_unsaved_save">Сохранить</string>
   <string name="doc_unsaved_discard">Не сохранять</string>
   <string name="doc_unsaved_cancel">Отмена</string>
+  <string name="doc_link_blocked">Ссылка заблокирована из соображений безопасности – разрешены только web, email и якоря.</string>
+  <string name="doc_link_no_app">На устройстве не найдено приложение для открытия ссылки.</string>
+  <string name="doc_switch_to_edit_cd">Переключить в режим правки</string>
+  <string name="doc_switch_to_read_cd">Переключить в режим чтения</string>
+  <string name="doc_render_fallback_warning">Документ слишком большой или сложный для форматирования – показан обычный текст.</string>
   <string name="engine_status_template">Ядро Rust v%1$s  |  строк: %2$d  |  блоков: %3$d</string>
+  <string name="engine_status_fallback">Резервный текстовый режим  |  строк: %1$d</string>
   <string name="engine_status_readonly_suffix">  |  Только чтение</string>
   <string name="engine_load_error">Нативное ядро Rust недоступно для ABI этого устройства.</string>
 </resources>
