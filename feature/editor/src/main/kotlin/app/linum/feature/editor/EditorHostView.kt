@@ -21,6 +21,7 @@ import android.text.style.SuggestionSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
@@ -28,6 +29,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityManager
 import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ScrollView
@@ -55,7 +57,9 @@ import kotlinx.coroutines.withContext
  * Callbacks emitted by [EditorHostView] on incremental user edits, zoom commits, and caret moves.
  */
 interface EditorCallbacks {
-    fun onDocumentEdited(startUtf16: Int, beforeLenUtf16: Int, inserted: String)
+    fun onDocumentEdited(startUtf16: Int, beforeLenUtf16: Int, inserted: String, allowCoalesce: Boolean = true)
+    fun onUndoRequested() {}
+    fun onRedoRequested() {}
     fun onZoomChanged(zoom: ZoomState) {}
     fun onSelectionChanged(selectionStartUtf16: Int, selectionEndUtf16: Int) {}
 }
@@ -85,6 +89,8 @@ class EditorHostView(
     private val lineIndex = EditorLineIndex()
     private val accessibilityManager: AccessibilityManager? =
         context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+    private val inputMethodManager: InputMethodManager? =
+        context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
 
     private val attachedSpans: ArrayList<EditorTokenSpan> = ArrayList()
     private var activeSession: DocumentSession? = null
@@ -254,6 +260,14 @@ class EditorHostView(
     fun currentText(): String = editText.text?.toString().orEmpty()
 
     /**
+     * Returns `true` in `O(1)` time when the bound editor buffer is non-empty and ends with `'\n'`.
+     */
+    fun endsWithNewline(): Boolean {
+        val editable = editText.text
+        return editable != null && editable.isNotEmpty() && editable[editable.length - 1] == '\n'
+    }
+
+    /**
      * Binds a Markdown document and its live Rust [DocumentSession] into the editor, rebuilding
      * the UTF-16 logical line index, restoring [restoreAnchor] and optional selection range, and
      * triggering viewport-only syntax highlighting.
@@ -360,28 +374,117 @@ class EditorHostView(
     }
 
     /**
-     * Replaces editor contents after a Rust-driven Undo/Redo operation, restoring [cursorUtf16]
-     * and refreshing viewport syntax highlights immediately.
+     * Finalizes any active IME composing spans in place without losing typed characters and
+     * synchronizes the IME automaton only when a composing span was actually active.
+     */
+    fun commitComposingText() {
+        editText.text?.let(::finalizeComposingIfActive)
+    }
+
+    /**
+     * Applies a quick-formatting [action] around the current caret or selection as an atomic
+     * `O(changed)` edit with `allowCoalesce = false` so Rust Undo treats it as a discrete step.
+     */
+    fun applyQuickFormat(action: MarkdownFormatAction): Boolean {
+        if (!isDocumentBound || readOnlyState) return false
+        cancelActivePinchPreview()
+        val editable = editText.text ?: return false
+        finalizeComposingIfActive(editable)
+
+        val selStart = editText.selectionStart.coerceAtLeast(0).coerceAtMost(editable.length)
+        val selEnd = editText.selectionEnd.coerceAtLeast(0).coerceAtMost(editable.length)
+        val edit = MarkdownQuickFormat.apply(editable, selStart, selEnd, action)
+        val beforeLen = edit.replaceEndUtf16 - edit.replaceStartUtf16
+        if (beforeLen == 0 && edit.replacement.isEmpty()) return false
+
+        val clampedStart: Int
+        val clampedEnd: Int
+        suppressTextCallbacks = true
+        try {
+            editable.replace(edit.replaceStartUtf16, edit.replaceEndUtf16, edit.replacement)
+            if (edit.replaceStartUtf16 + beforeLen <= lineIndex.textLengthUtf16) {
+                lineIndex.applyEdit(edit.replaceStartUtf16, beforeLen, edit.replacement)
+            } else {
+                lineIndex.reset(editable)
+            }
+            if (lineIndex.textLengthUtf16 != editable.length) {
+                lineIndex.reset(editable)
+            }
+            clampedStart = edit.newSelectionStartUtf16.coerceIn(0, editable.length)
+            clampedEnd = edit.newSelectionEndUtf16.coerceIn(clampedStart, editable.length)
+            editText.setSelection(clampedStart, clampedEnd)
+        } finally {
+            suppressTextCallbacks = false
+        }
+
+        bufferVersion += 1L
+        clearFailedHighlightKey()
+        callbacks.onDocumentEdited(
+            startUtf16 = edit.replaceStartUtf16,
+            beforeLenUtf16 = beforeLen,
+            inserted = edit.replacement,
+            allowCoalesce = false
+        )
+        callbacks.onSelectionChanged(clampedStart, clampedEnd)
+        scheduleViewportHighlight(debounceMs = 0L, forceRefresh = true)
+        return true
+    }
+
+    /**
+     * Updates editor contents after a Rust-driven Undo/Redo operation using a surrogate-safe
+     * minimal diff so surrounding `EditorTokenSpan`s and scroll position remain rock-steady,
+     * restoring [cursorUtf16] and refreshing viewport syntax highlights immediately.
      */
     fun replaceFullTextFromSession(text: String, cursorUtf16: Int) {
         if (!isDocumentBound) return
         cancelActivePinchPreview()
+        val clampedCursor: Int
         suppressTextCallbacks = true
         try {
-            attachedSpans.clear()
-            editText.setText(text)
-            val clampedCursor = cursorUtf16.coerceIn(0, text.length)
+            val editable = editText.text
+            if (editable != null) {
+                finalizeComposingIfActive(editable)
+                val diff = EditorTextDiff.computeMinimalDiff(editable, text)
+                if (!diff.isNoOp) {
+                    val beforeLen = diff.oldEndUtf16 - diff.startUtf16
+                    editable.replace(diff.startUtf16, diff.oldEndUtf16, diff.replacement)
+                    if (diff.startUtf16 + beforeLen <= lineIndex.textLengthUtf16) {
+                        lineIndex.applyEdit(diff.startUtf16, beforeLen, diff.replacement)
+                    } else {
+                        lineIndex.reset(editable)
+                    }
+                    if (lineIndex.textLengthUtf16 != editable.length) {
+                        lineIndex.reset(editable)
+                    }
+                }
+            } else {
+                attachedSpans.clear()
+                editText.setText(text)
+                lineIndex.reset(text)
+            }
+            val safeLen = editText.text?.length ?: text.length
+            clampedCursor = EditorTextDiff.clampOffsetToCharBoundary(
+                text = editText.text ?: text,
+                offset = cursorUtf16.coerceIn(0, safeLen),
+                roundUp = false
+            )
             editText.setSelection(clampedCursor)
-            lineIndex.reset(text)
         } finally {
             suppressTextCallbacks = false
         }
 
         bufferVersion += 1L
         highlightedVersion = -1L
-        highlightedRange = IntRange.EMPTY
         clearFailedHighlightKey()
+        callbacks.onSelectionChanged(clampedCursor, clampedCursor)
         scheduleViewportHighlight(debounceMs = 0L, forceRefresh = true)
+    }
+
+    private fun finalizeComposingIfActive(editable: Editable) {
+        if (BaseInputConnection.getComposingSpanStart(editable) >= 0) {
+            BaseInputConnection.removeComposingSpans(editable)
+            inputMethodManager?.restartInput(editText)
+        }
     }
 
     /**
@@ -582,7 +685,7 @@ class EditorHostView(
 
                     bufferVersion += 1L
                     clearFailedHighlightKey()
-                    callbacks.onDocumentEdited(safeStart, pendingBefore, inserted)
+                    callbacks.onDocumentEdited(safeStart, pendingBefore, inserted, allowCoalesce = true)
                     scheduleViewportHighlight(debounceMs = EDIT_HIGHLIGHT_DEBOUNCE_MS, forceRefresh = true)
                 }
             }
@@ -1187,7 +1290,44 @@ class EditorHostView(
             }
         }
 
+        override fun onKeyShortcut(keyCode: Int, event: KeyEvent?): Boolean {
+            if (isDocumentBound && !readOnlyState && event != null) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_Z -> {
+                        if (event.hasModifiers(KeyEvent.META_CTRL_ON)) {
+                            callbacks.onUndoRequested()
+                            return true
+                        }
+                        if (event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)) {
+                            callbacks.onRedoRequested()
+                            return true
+                        }
+                    }
+
+                    KeyEvent.KEYCODE_Y -> {
+                        if (event.hasModifiers(KeyEvent.META_CTRL_ON)) {
+                            callbacks.onRedoRequested()
+                            return true
+                        }
+                    }
+                }
+            }
+            return super.onKeyShortcut(keyCode, event)
+        }
+
         override fun onTextContextMenuItem(id: Int): Boolean {
+            // Route context-menu Undo/Redo to Rust DocumentSession so AOSP Editor.UndoManager
+            // can never mutate Editable out of sync with the Rust Rope history stacks.
+            if (!readOnlyState && isDocumentBound) {
+                if (id == android.R.id.undo) {
+                    callbacks.onUndoRequested()
+                    return true
+                }
+                if (id == android.R.id.redo) {
+                    callbacks.onRedoRequested()
+                    return true
+                }
+            }
             // Strip foreign rich HTML spans when pasting from browsers or messengers into Markdown.
             val safeId = if (id == android.R.id.paste && !readOnlyState) {
                 android.R.id.pasteAsPlainText

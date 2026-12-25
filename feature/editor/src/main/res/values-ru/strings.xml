@@ -5,4 +5,14 @@
   <string name="editor_zoom_percent">%1$d%%</string>
   <string name="editor_zoom_default_cd">Масштаб: %1$d%%</string>
   <string name="editor_zoom_reset_cd">Масштаб: %1$d%%. Нажмите, чтобы сбросить до 100%%.</string>
+  <string name="editor_format_undo_cd">Отменить</string>
+  <string name="editor_format_redo_cd">Повторить</string>
+  <string name="editor_format_heading_cd">Заголовок</string>
+  <string name="editor_format_bold_cd">Жирный</string>
+  <string name="editor_format_italic_cd">Курсив</string>
+  <string name="editor_format_list_cd">Маркированный список</string>
+  <string name="editor_format_checkbox_cd">Чекбокс задачи</string>
+  <string name="editor_format_link_cd">Вставить ссылку</string>
+  <string name="editor_format_code_cd">Код</string>
+  <string name="editor_format_quote_cd">Цитата</string>
 </resources>

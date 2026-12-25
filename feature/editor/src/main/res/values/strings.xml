@@ -5,4 +5,14 @@
   <string name="editor_zoom_percent">%1$d%%</string>
   <string name="editor_zoom_default_cd">Zoom: %1$d percent</string>
   <string name="editor_zoom_reset_cd">Zoom: %1$d percent. Tap to reset to 100 percent.</string>
+  <string name="editor_format_undo_cd">Undo</string>
+  <string name="editor_format_redo_cd">Redo</string>
+  <string name="editor_format_heading_cd">Heading</string>
+  <string name="editor_format_bold_cd">Bold</string>
+  <string name="editor_format_italic_cd">Italic</string>
+  <string name="editor_format_list_cd">Bullet list</string>
+  <string name="editor_format_checkbox_cd">Task checkbox</string>
+  <string name="editor_format_link_cd">Insert link</string>
+  <string name="editor_format_code_cd">Code</string>
+  <string name="editor_format_quote_cd">Blockquote</string>
 </resources>

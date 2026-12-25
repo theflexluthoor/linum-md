@@ -27,6 +27,7 @@ internal data class EditorThemePalette(
     @param:ColorInt val syntaxCodeBg: Int,
     @param:ColorInt val syntaxHtml: Int,
     @param:ColorInt val syntaxPunctuation: Int,
+    @param:ColorInt val chromeSurfaceContainer: Int,
     @param:ColorInt val chromeSurfaceHigh: Int,
     @param:ColorInt val chromeOnSurface: Int,
     @param:ColorInt val chromeOutlineVariant: Int,
@@ -69,6 +70,11 @@ internal data class EditorThemePalette(
                 context,
                 DesignR.attr.linumSyntaxPunctuation,
                 DesignR.color.linum_syntax_punctuation
+            ),
+            chromeSurfaceContainer = resolveColor(
+                context,
+                MaterialR.attr.colorSurfaceContainer,
+                DesignR.color.linum_surface_container
             ),
             chromeSurfaceHigh = resolveColor(
                 context,
