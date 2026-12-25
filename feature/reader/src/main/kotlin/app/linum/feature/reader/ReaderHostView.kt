@@ -18,11 +18,16 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityManager
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.core.view.AccessibilityDelegateCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import app.linum.core.designsystem.LinumTokens
+import app.linum.core.model.PinchZoomStateMachine
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.RenderBlockNavigation
 import app.linum.core.model.ScrollAnchor
@@ -63,7 +68,7 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
         onTaskToggled = ::handleTaskToggled,
         onCopyCode = ::handleCopyCode
     )
-    private val pinchStateMachine = ReaderPinchStateMachine()
+    private val pinchStateMachine = PinchZoomStateMachine()
     private val accessibilityManager: AccessibilityManager? =
         context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
 
@@ -128,6 +133,17 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
                 resetZoom()
             }
         }
+        ViewCompat.setAccessibilityDelegate(
+            this,
+            object : AccessibilityDelegateCompat() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    if (host.isClickable) {
+                        info.className = Button::class.java.name
+                    }
+                }
+            }
+        )
     }
 
     private val pinchContainer: ReaderPinchContainer = ReaderPinchContainer(context).apply {
@@ -261,7 +277,7 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
         cancelActivePinchPreview()
         val normalized = ZoomState(zoom.clampedScale)
         val previous = adapter.currentZoom
-        if (!ReaderPinchStateMachine.shouldCommitReflow(previous, normalized)) {
+        if (!PinchZoomStateMachine.shouldCommitReflow(previous, normalized)) {
             if (showBadge) {
                 showZoomBadge(normalized, announce = true)
                 scheduleZoomBadgeAutoHide()
@@ -293,7 +309,7 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
      */
     fun resetZoom() {
         val defaultZoom = ZoomState(ZoomState.DEFAULT_SCALE)
-        val changed = ReaderPinchStateMachine.shouldCommitReflow(adapter.currentZoom, defaultZoom)
+        val changed = PinchZoomStateMachine.shouldCommitReflow(adapter.currentZoom, defaultZoom)
         setZoom(defaultZoom, showBadge = true)
         if (changed) {
             callbacks.onZoomChanged(defaultZoom)
@@ -544,14 +560,26 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
     }
 
     private fun cancelActivePinchPreview() {
-        if (pinchStateMachine.isActive) {
+        val wasActive = pinchStateMachine.isActive
+        if (wasActive) {
             pinchStateMachine.onGestureCancel()
         }
         activeFocalAnchor = null
         resetRecyclerPreviewTransform()
-        if (zoomBadgeHitTarget.visibility == View.VISIBLE) {
+        if (wasActive) {
+            hideZoomBadgeImmediately()
+        } else if (zoomBadgeHitTarget.visibility == View.VISIBLE) {
             scheduleZoomBadgeAutoHide()
         }
+    }
+
+    private fun hideZoomBadgeImmediately() {
+        cancelBadgeHideCallbacks()
+        zoomBadgeHitTarget.alpha = 0f
+        zoomBadgeHitTarget.visibility = View.GONE
+        zoomBadgeHitTarget.isClickable = false
+        zoomBadgeHitTarget.isFocusable = false
+        zoomBadgeHitTarget.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
     }
 
     private fun resetRecyclerPreviewTransform() {
@@ -719,7 +747,7 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
 
                     resetRecyclerPreviewTransform()
 
-                    if (ReaderPinchStateMachine.shouldCommitReflow(previousZoom, targetZoom)) {
+                    if (PinchZoomStateMachine.shouldCommitReflow(previousZoom, targetZoom)) {
                         val scaleRatio = targetZoom.clampedScale / previousZoom.clampedScale
                         adapter.updateZoom(targetZoom)
                         if (focal != null && currentBlocks.isNotEmpty()) {
@@ -795,6 +823,15 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
             }
 
             return super.dispatchTouchEvent(ev)
+        }
+
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            if (visibility != View.VISIBLE) {
+                interceptingPinch = false
+                touchStartedOnBadge = false
+                cancelActivePinchPreview()
+            }
         }
 
         override fun onDetachedFromWindow() {

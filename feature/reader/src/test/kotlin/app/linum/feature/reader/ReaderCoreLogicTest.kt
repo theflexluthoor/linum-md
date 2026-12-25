@@ -2,6 +2,7 @@ package app.linum.feature.reader
 
 import app.linum.core.model.InlineSpan
 import app.linum.core.model.InlineStyle
+import app.linum.core.model.PinchZoomStateMachine
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.ScrollAnchor
 import app.linum.core.model.SearchMatch
@@ -281,7 +282,7 @@ class ReaderCoreLogicTest {
 
     @Test
     fun pinchStateMachineHandlesNonStickyStartMagneticDefaultSnapAndInstantBoundReversal() {
-        val sm = ReaderPinchStateMachine()
+        val sm = PinchZoomStateMachine()
 
         // Starting at 100%: zooming away should NOT stick to 100%.
         sm.onGestureStart(ZoomState(1.0f))
@@ -358,10 +359,10 @@ class ReaderCoreLogicTest {
         assertFalse(sm.isActive)
 
         // Reflow commit dead-zone & percentage boundary check.
-        assertFalse(ReaderPinchStateMachine.shouldCommitReflow(ZoomState(1.00f), ZoomState(1.002f)))
-        assertTrue(ReaderPinchStateMachine.shouldCommitReflow(ZoomState(1.00f), ZoomState(1.01f)))
+        assertFalse(PinchZoomStateMachine.shouldCommitReflow(ZoomState(1.00f), ZoomState(1.002f)))
+        assertTrue(PinchZoomStateMachine.shouldCommitReflow(ZoomState(1.00f), ZoomState(1.01f)))
         // Delta < 0.005 yet rounds to a different displayed percent (100% -> 101%) must commit.
-        assertTrue(ReaderPinchStateMachine.shouldCommitReflow(ZoomState(1.004f), ZoomState(1.006f)))
+        assertTrue(PinchZoomStateMachine.shouldCommitReflow(ZoomState(1.004f), ZoomState(1.006f)))
     }
 
     @Test
