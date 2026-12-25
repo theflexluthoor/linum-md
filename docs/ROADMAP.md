@@ -23,7 +23,7 @@ Linum MD is built incrementally to production standards – no throwaway prototy
 ## Stage 3 – Editing Mode and Instant Mode Switching
 - [x] Lightweight viewport-only Markdown editor in `feature:editor` with live syntax highlighting from Rust and pinch-to-zoom.
 - [x] Instant **Reading <-> Editing** switching preserving exact `ScrollAnchor` with a `130 ms` transition.
-- [ ] Compact quick-formatting bar above the keyboard (heading, bold, italic, list, checkbox, link, Undo/Redo).
+- [x] Compact quick-formatting bar above the keyboard (heading, bold, italic, list, checkbox, link, Undo/Redo).
 
 ## Stage 4 – Workspace, Polish, and Release
 - [ ] Minimalist `feature:workspace` start screen (recent files, pinned folders, 1-tap new `.md` document) and clean `feature:settings`.
