@@ -5,6 +5,10 @@ plugins {
 
 android {
     namespace = "app.linum.core.nativebridge"
+
+    defaultConfig {
+        consumerProguardFiles("consumer-rules.pro")
+    }
 }
 
 dependencies {
