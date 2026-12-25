@@ -6,7 +6,8 @@
 
 #![allow(unsafe_code)]
 
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use jni::errors::ThrowRuntimeExAndDefault;
 use jni::objects::{JByteArray, JClass, JIntArray, JLongArray, JObjectArray, JString};
@@ -17,11 +18,14 @@ use linum_core::{
     Document, DocumentError, DocumentId, DocumentMetrics, DocumentStore, EditOutcome,
     SearchOptions, encode_flat_matches,
 };
-use linum_highlight::{encode_flat_spans, highlight_line};
+use linum_highlight::{DocumentHighlighter, LineEditDelta, encode_flat_spans, highlight_line};
 use linum_parser::{CodecError, encode_blocks, parse_blocks};
 
 /// Upper bound on lines returned per single viewport JNI call (OOM guard).
 const MAX_JNI_VIEWPORT_LINES: usize = 2_048;
+
+/// Upper bound on ints returned per single viewport highlight JNI call (~4 MB OOM guard).
+const MAX_JNI_VIEWPORT_HIGHLIGHT_INTS: usize = 1_000_000;
 
 /// Upper bound on matches returned per single search JNI call (OOM guard).
 const MAX_JNI_SEARCH_MATCHES: usize = 50_000;
@@ -35,8 +39,68 @@ const LINES_LOCAL_FRAME_BATCH: usize = 64;
 /// Process-wide thread-safe registry of live open documents shared by Reader and Editor views.
 static DOCUMENT_STORE: OnceLock<DocumentStore> = OnceLock::new();
 
+/// Process-wide per-document incremental syntax highlighter registry.
+///
+/// Lock hierarchy invariant (deadlock-free by construction):
+/// 1. Registry map locks (`documents`, `highlighters`) are leaf locks and are never nested.
+/// 2. Highlight queries acquire `per-doc highlighter Mutex` -> `per-doc Document RwLock::read`.
+/// 3. Document mutations (`edit`, `undo`, `redo`) release `Document RwLock::write` BEFORE
+///    acquiring `per-doc highlighter Mutex` to call `mark_dirty`.
+static HIGHLIGHT_REGISTRY: OnceLock<HighlightRegistry> = OnceLock::new();
+
+#[derive(Default)]
+struct HighlightRegistry {
+    caches: RwLock<HashMap<DocumentId, Arc<Mutex<DocumentHighlighter>>>>,
+}
+
+impl HighlightRegistry {
+    fn register(&self, id: DocumentId) -> Result<(), DocumentError> {
+        let mut guard = self
+            .caches
+            .write()
+            .map_err(|_| DocumentError::StorePoisoned)?;
+        guard.insert(id, Arc::new(Mutex::new(DocumentHighlighter::new())));
+        Ok(())
+    }
+
+    fn remove(&self, id: DocumentId) {
+        let removed = self
+            .caches
+            .write()
+            .ok()
+            .and_then(|mut guard| guard.remove(&id));
+        drop(removed);
+    }
+
+    fn get(&self, id: DocumentId) -> Result<Arc<Mutex<DocumentHighlighter>>, DocumentError> {
+        self.caches
+            .read()
+            .map_err(|_| DocumentError::StorePoisoned)?
+            .get(&id)
+            .cloned()
+            .ok_or(DocumentError::DocumentNotFound { id })
+    }
+
+    fn mark_dirty(&self, id: DocumentId, delta: LineEditDelta) {
+        let handle = self
+            .caches
+            .read()
+            .ok()
+            .and_then(|guard| guard.get(&id).cloned());
+        if let Some(cache) = handle
+            && let Ok(mut guard) = cache.lock()
+        {
+            guard.mark_dirty(delta);
+        }
+    }
+}
+
 fn global_store() -> &'static DocumentStore {
     DOCUMENT_STORE.get_or_init(DocumentStore::new)
+}
+
+fn global_highlighters() -> &'static HighlightRegistry {
+    HIGHLIGHT_REGISTRY.get_or_init(HighlightRegistry::default)
 }
 
 /// Returns the semantic version of the compiled Rust core engine.
@@ -272,6 +336,10 @@ pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_native
             let id = global_store()
                 .open(&text)
                 .map_err(|err| fail_with_doc_error(env, &err))?;
+            if let Err(err) = global_highlighters().register(id) {
+                let _ = global_store().close(id);
+                return Err(fail_with_doc_error(env, &err));
+            }
             Ok(u64_to_i64(id.0))
         })
         .resolve::<ThrowRuntimeExAndDefault>()
@@ -292,6 +360,7 @@ pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_native
             let closed = global_store()
                 .close(id)
                 .map_err(|err| fail_with_doc_error(env, &err))?;
+            global_highlighters().remove(id);
             Ok(closed)
         })
         .resolve::<ThrowRuntimeExAndDefault>()
@@ -401,9 +470,27 @@ pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_native
             let start = parse_non_negative_usize(env, "startUtf16", start_utf16)?;
             let end = parse_non_negative_usize(env, "endUtf16", end_utf16)?;
             let text = replacement.try_to_string(env)?;
-            let outcome = global_store()
-                .edit_utf16(id, start, end, &text, allow_coalesce)
+            let (outcome, delta) = global_store()
+                .with_document_mut(id, |doc| {
+                    let prev_rev = doc.revision();
+                    let old_lines = doc.metrics().line_count;
+                    let dirty_start = doc.line_index_for_utf16(start);
+                    let outcome = doc.edit_utf16(start, end, &text, allow_coalesce)?;
+                    let delta = (outcome.revision != prev_rev).then(|| LineEditDelta {
+                        prev_revision: prev_rev,
+                        new_revision: outcome.revision,
+                        start_line: dirty_start,
+                        affected_end_line: doc.line_index_for_utf16(outcome.cursor_utf16),
+                        old_line_count: old_lines,
+                        new_line_count: doc.metrics().line_count,
+                    });
+                    Ok((outcome, delta))
+                })
                 .map_err(|err| fail_with_doc_error(env, &err))?;
+            // Notify incremental highlighter strictly AFTER releasing the document write lock.
+            if let Some(delta) = delta {
+                global_highlighters().mark_dirty(id, delta);
+            }
             let flat = encode_edit_outcome_flat(outcome);
             to_jlong_array(env, &flat)
         })
@@ -440,9 +527,26 @@ pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_native
     unowned_env
         .with_env(|env| -> jni::errors::Result<JLongArray<'local>> {
             let id = parse_doc_id(env, doc_id)?;
-            let outcome = global_store()
-                .undo(id)
+            let (outcome, delta) = global_store()
+                .with_document_mut(id, |doc| {
+                    let prev_rev = doc.revision();
+                    let old_lines = doc.metrics().line_count;
+                    let dirty_start = doc.next_undo_line().unwrap_or(0);
+                    let outcome = doc.undo()?;
+                    let delta = outcome.map(|out| LineEditDelta {
+                        prev_revision: prev_rev,
+                        new_revision: out.revision,
+                        start_line: dirty_start,
+                        affected_end_line: doc.line_index_for_utf16(out.cursor_utf16),
+                        old_line_count: old_lines,
+                        new_line_count: doc.metrics().line_count,
+                    });
+                    Ok((outcome, delta))
+                })
                 .map_err(|err| fail_with_doc_error(env, &err))?;
+            if let Some(delta) = delta {
+                global_highlighters().mark_dirty(id, delta);
+            }
             let flat = encode_undo_redo_flat(outcome);
             to_jlong_array(env, &flat)
         })
@@ -459,9 +563,26 @@ pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_native
     unowned_env
         .with_env(|env| -> jni::errors::Result<JLongArray<'local>> {
             let id = parse_doc_id(env, doc_id)?;
-            let outcome = global_store()
-                .redo(id)
+            let (outcome, delta) = global_store()
+                .with_document_mut(id, |doc| {
+                    let prev_rev = doc.revision();
+                    let old_lines = doc.metrics().line_count;
+                    let dirty_start = doc.next_redo_line().unwrap_or(0);
+                    let outcome = doc.redo()?;
+                    let delta = outcome.map(|out| LineEditDelta {
+                        prev_revision: prev_rev,
+                        new_revision: out.revision,
+                        start_line: dirty_start,
+                        affected_end_line: doc.line_index_for_utf16(out.cursor_utf16),
+                        old_line_count: old_lines,
+                        new_line_count: doc.metrics().line_count,
+                    });
+                    Ok((outcome, delta))
+                })
                 .map_err(|err| fail_with_doc_error(env, &err))?;
+            if let Some(delta) = delta {
+                global_highlighters().mark_dirty(id, delta);
+            }
             let flat = encode_undo_redo_flat(outcome);
             to_jlong_array(env, &flat)
         })
@@ -515,10 +636,64 @@ pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_native
         .with_env(|env| -> jni::errors::Result<JIntArray<'local>> {
             let id = parse_doc_id(env, doc_id)?;
             let index = parse_non_negative_usize(env, "lineIndex", line_index)?;
-            let line = global_store()
-                .line_text(id, index)
+            let cache = global_highlighters()
+                .get(id)
                 .map_err(|err| fail_with_doc_error(env, &err))?;
-            let flat = highlight_line_flat(&line);
+            let mut hl = cache
+                .lock()
+                .map_err(|_| fail_with_doc_error(env, &DocumentError::StorePoisoned))?;
+            let spans = global_store()
+                .with_document(id, |doc| hl.highlight_line_at(doc, index))
+                .map_err(|err| fail_with_doc_error(env, &err))?
+                .map_err(|err| fail_with_doc_error(env, &err))?;
+            let flat = encode_flat_spans(&spans);
+            to_jint_array(env, &flat)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// JNI binding for
+/// `app.linum.core.nativebridge.LinumNativeBridge.nativeHighlightViewport(long, int, int)`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_linum_core_nativebridge_LinumNativeBridge_nativeHighlightViewport<
+    'local,
+>(
+    mut unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    doc_id: jlong,
+    start_line: jint,
+    count: jint,
+) -> JIntArray<'local> {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<JIntArray<'local>> {
+            let id = parse_doc_id(env, doc_id)?;
+            let start = parse_non_negative_usize(env, "startLine", start_line)?;
+            let limit = parse_non_negative_usize(env, "count", count)?.min(MAX_JNI_VIEWPORT_LINES);
+            let cache = global_highlighters()
+                .get(id)
+                .map_err(|err| fail_with_doc_error(env, &err))?;
+            let mut hl = cache
+                .lock()
+                .map_err(|_| fail_with_doc_error(env, &DocumentError::StorePoisoned))?;
+            let flat = global_store()
+                .with_document(id, |doc| {
+                    hl.highlight_viewport_flat_bounded(
+                        doc,
+                        start,
+                        limit,
+                        MAX_JNI_VIEWPORT_HIGHLIGHT_INTS,
+                    )
+                })
+                .map_err(|err| fail_with_doc_error(env, &err))?;
+            let Some(flat) = flat else {
+                let _ = env.throw_new(
+                    jni_str!("java/lang/IllegalStateException"),
+                    JNIString::new(format!(
+                        "viewport highlight payload exceeds JNI safety cap ({MAX_JNI_VIEWPORT_HIGHLIGHT_INTS} ints)"
+                    )),
+                );
+                return Err(jni::errors::Error::JavaException);
+            };
             to_jint_array(env, &flat)
         })
         .resolve::<ThrowRuntimeExAndDefault>()
@@ -610,6 +785,79 @@ mod tests {
                 assert_eq!(blocks[0].text, "Title");
             }
         }
+    }
+
+    #[test]
+    fn highlight_registry_tracks_incremental_edits_and_rejects_unknown_ids_without_leaking() {
+        let store = DocumentStore::new();
+        let registry = HighlightRegistry::default();
+        assert_eq!(
+            registry.get(DocumentId(999)).err(),
+            Some(DocumentError::DocumentNotFound {
+                id: DocumentId(999)
+            })
+        );
+
+        let Some(id) = store.open("```rust\n# inside code\n```\n# outside").ok() else {
+            return;
+        };
+        assert_eq!(registry.register(id), Ok(()));
+
+        let cache = registry.get(id).ok();
+        assert!(cache.is_some());
+        if let Some(cache) = cache
+            && let Ok(mut hl) = cache.lock()
+        {
+            let flat = store
+                .with_document(id, |doc| hl.highlight_viewport_flat(doc, 0, 4))
+                .ok();
+            assert!(flat.is_some());
+            if let Some(buf) = flat {
+                assert_eq!(buf[0], 4);
+                assert_eq!(buf[8], 1);
+                assert_eq!(buf[11], 8); // CodeBlockContent
+            }
+        }
+
+        // Remove opening fence on line 0 and notify mark_dirty; line 1 becomes a Heading!
+        let edited = store
+            .with_document_mut(id, |doc| {
+                let prev_rev = doc.revision();
+                let old_lines = doc.metrics().line_count;
+                let out = doc.edit_utf16(0, 7, "plain", false)?;
+                Ok(LineEditDelta {
+                    prev_revision: prev_rev,
+                    new_revision: out.revision,
+                    start_line: 0,
+                    affected_end_line: doc.line_index_for_utf16(out.cursor_utf16),
+                    old_line_count: old_lines,
+                    new_line_count: doc.metrics().line_count,
+                })
+            })
+            .ok();
+        assert!(edited.is_some());
+        if let Some(delta) = edited {
+            registry.mark_dirty(id, delta);
+        }
+        if let Ok(cache) = registry.get(id)
+            && let Ok(mut hl) = cache.lock()
+        {
+            let line1 = store
+                .with_document(id, |doc| hl.highlight_line_at(doc, 1))
+                .ok()
+                .and_then(Result::ok);
+            assert!(line1.is_some());
+            if let Some(spans) = line1 {
+                assert_eq!(spans[0].kind as u32, 1); // HeadingMarker
+            }
+        }
+
+        registry.remove(id);
+        let _ = store.close(id);
+        assert_eq!(
+            registry.get(id).err(),
+            Some(DocumentError::DocumentNotFound { id })
+        );
     }
 
     #[test]
