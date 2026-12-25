@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="workspace_tagline">Linum MD – быстрый офлайн-редактор и просмотрщик Markdown для Android. Открытый исходный код под лицензией GNU GPL-3.0, без рекламы, телеметрии и доступа к сети.</string>
+  <string name="workspace_action_new_doc">Новый .md</string>
+  <string name="workspace_action_open_file">Открыть файл</string>
+  <string name="workspace_action_open_folder">Открыть папку</string>
+
+  <string name="workspace_recovery_title">Найден несохранённый черновик</string>
+  <string name="workspace_recovery_title_many">Найдены несохранённые черновики (%1$d)</string>
+  <string name="workspace_recovery_subtitle">%1$s – сохранён в локальном журнале восстановления</string>
+  <string name="workspace_recovery_restore">Восстановить</string>
+  <string name="workspace_recovery_discard">Удалить</string>
+
+  <string name="workspace_active_folder_new_here">+ .md</string>
+  <string name="workspace_active_folder_empty">В этой папке пока нет Markdown-файлов. Нажмите «+ .md», чтобы создать документ здесь.</string>
+  <string name="workspace_active_folder_loading">Открытие папки…</string>
+  <string name="workspace_folder_error_permission">Доступ к папке истёк. Нажмите «Открыть папку», чтобы выдать разрешение снова.</string>
+  <string name="workspace_folder_error_io">Не удалось прочитать содержимое папки. Попробуйте ещё раз.</string>
+  <string name="workspace_folder_up_cd">На уровень выше</string>
+  <string name="workspace_folder_close_cd">Закрыть просмотр папки</string>
+  <string name="workspace_folder_pin_cd">Закрепить папку</string>
+  <string name="workspace_folder_unpin_cd">Открепить папку</string>
+  <string name="workspace_folder_remove_cd">Убрать папку из истории</string>
+  <string name="workspace_recent_remove_cd">Убрать из недавних</string>
+
+  <string name="workspace_section_folders">Папки и история</string>
+  <string name="workspace_folders_empty">Открытые папки появятся здесь – их можно будет открывать в одно касание.</string>
+  <string name="workspace_folder_status_pinned">Закреплённая папка</string>
+  <string name="workspace_folder_status_recent">Недавняя папка</string>
+  <string name="workspace_entry_subfolder">Подпапка</string>
+
+  <string name="workspace_section_recent">Недавние документы</string>
+  <string name="workspace_recent_empty">Откройте существующий файл или создайте новый Markdown-документ.</string>
+  <string name="workspace_recent_local_file">Локальный Markdown-файл</string>
+
+  <string name="workspace_dialog_new_title">Создать Markdown-документ</string>
+  <string name="workspace_dialog_new_hint">Имя документа (например, Заметки)</string>
+  <string name="workspace_dialog_new_in_folder">Будет сохранён в папке: %1$s</string>
+  <string name="workspace_dialog_new_pick_location">Выберите место при сохранении</string>
+  <string name="workspace_dialog_new_preview">Имя файла: %1$s</string>
+  <string name="workspace_dialog_new_invalid">Введите корректное имя файла</string>
+  <string name="workspace_dialog_default_name">Без названия.md</string>
+  <string name="workspace_dialog_create_here">Создать здесь</string>
+  <string name="workspace_dialog_choose_location">Выбрать место…</string>
+  <string name="workspace_dialog_cancel">Отмена</string>
+</resources>

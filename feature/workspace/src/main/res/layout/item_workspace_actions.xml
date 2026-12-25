@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content"
+  android:orientation="vertical"
+  android:paddingBottom="8dp">
+
+  <TextView
+    android:id="@+id/workspaceTaglineText"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:lineSpacingMultiplier="1.35"
+    android:text="@string/workspace_tagline"
+    android:textAppearance="?attr/textAppearanceBodyMedium"
+    android:textColor="?attr/colorOnSurfaceVariant" />
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="16dp"
+    android:baselineAligned="false"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <com.google.android.material.button.MaterialButton
+      android:id="@+id/newDocumentButton"
+      style="@style/Widget.Material3.Button"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_marginEnd="4dp"
+      android:layout_weight="1"
+      android:ellipsize="end"
+      android:gravity="center"
+      android:insetBottom="0dp"
+      android:insetTop="0dp"
+      android:maxLines="1"
+      android:minHeight="52dp"
+      android:paddingHorizontal="10dp"
+      android:paddingVertical="10dp"
+      android:text="@string/workspace_action_new_doc"
+      app:cornerRadius="@dimen/linum_card_radius"
+      app:icon="@drawable/ic_linum_add_file"
+      app:iconGravity="textStart"
+      app:iconPadding="6dp"
+      app:iconSize="18dp" />
+
+    <com.google.android.material.button.MaterialButton
+      android:id="@+id/openFileButton"
+      style="@style/Widget.Material3.Button.TonalButton"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="4dp"
+      android:layout_weight="1"
+      android:ellipsize="end"
+      android:gravity="center"
+      android:insetBottom="0dp"
+      android:insetTop="0dp"
+      android:maxLines="1"
+      android:minHeight="52dp"
+      android:paddingHorizontal="10dp"
+      android:paddingVertical="10dp"
+      android:text="@string/workspace_action_open_file"
+      app:cornerRadius="@dimen/linum_card_radius"
+      app:icon="@drawable/ic_linum_file"
+      app:iconGravity="textStart"
+      app:iconPadding="6dp"
+      app:iconSize="18dp" />
+  </LinearLayout>
+
+  <com.google.android.material.button.MaterialButton
+    android:id="@+id/openFolderButton"
+    style="@style/Widget.Material3.Button.OutlinedButton"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="10dp"
+    android:insetBottom="0dp"
+    android:insetTop="0dp"
+    android:minHeight="48dp"
+    android:text="@string/workspace_action_open_folder"
+    app:cornerRadius="@dimen/linum_card_radius"
+    app:icon="@drawable/ic_linum_folder"
+    app:iconGravity="textStart"
+    app:iconPadding="8dp"
+    app:iconSize="18dp"
+    app:strokeColor="?attr/colorOutlineVariant" />
+</LinearLayout>

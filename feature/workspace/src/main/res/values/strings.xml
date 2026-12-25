@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="workspace_tagline">Linum MD is a fast, offline Markdown reader and editor for Android. Open-source under GNU GPL-3.0, with zero ads, telemetry, or network access.</string>
+  <string name="workspace_action_new_doc">New .md</string>
+  <string name="workspace_action_open_file">Open file</string>
+  <string name="workspace_action_open_folder">Open folder</string>
+
+  <string name="workspace_recovery_title">Unsaved draft recovered</string>
+  <string name="workspace_recovery_title_many">Unsaved drafts recovered (%1$d)</string>
+  <string name="workspace_recovery_subtitle">%1$s – restored safely from local journal</string>
+  <string name="workspace_recovery_restore">Restore</string>
+  <string name="workspace_recovery_discard">Discard</string>
+
+  <string name="workspace_active_folder_new_here">+ .md</string>
+  <string name="workspace_active_folder_empty">No Markdown files in this folder yet. Tap “+ .md” to create one here.</string>
+  <string name="workspace_active_folder_loading">Opening folder…</string>
+  <string name="workspace_folder_error_permission">Folder permission expired. Tap “Open folder” to grant access again.</string>
+  <string name="workspace_folder_error_io">Could not read folder contents. Please try again.</string>
+  <string name="workspace_folder_up_cd">Go to parent folder</string>
+  <string name="workspace_folder_close_cd">Close folder browser</string>
+  <string name="workspace_folder_pin_cd">Pin folder</string>
+  <string name="workspace_folder_unpin_cd">Unpin folder</string>
+  <string name="workspace_folder_remove_cd">Remove folder from history</string>
+  <string name="workspace_recent_remove_cd">Remove from recent files</string>
+
+  <string name="workspace_section_folders">Folders &amp; History</string>
+  <string name="workspace_folders_empty">Opened folders will appear here so you can reopen them in one tap.</string>
+  <string name="workspace_folder_status_pinned">Pinned folder</string>
+  <string name="workspace_folder_status_recent">Recent folder</string>
+  <string name="workspace_entry_subfolder">Subfolder</string>
+
+  <string name="workspace_section_recent">Recent Documents</string>
+  <string name="workspace_recent_empty">Open or create a Markdown document to start reading or editing.</string>
+  <string name="workspace_recent_local_file">Local Markdown file</string>
+
+  <string name="workspace_dialog_new_title">Create Markdown document</string>
+  <string name="workspace_dialog_new_hint">Document name (e.g. Meeting notes)</string>
+  <string name="workspace_dialog_new_in_folder">Will be saved inside: %1$s</string>
+  <string name="workspace_dialog_new_pick_location">Choose folder when saving</string>
+  <string name="workspace_dialog_new_preview">File name: %1$s</string>
+  <string name="workspace_dialog_new_invalid">Enter a valid file name</string>
+  <string name="workspace_dialog_default_name">Untitled.md</string>
+  <string name="workspace_dialog_create_here">Create here</string>
+  <string name="workspace_dialog_choose_location">Choose location…</string>
+  <string name="workspace_dialog_cancel">Cancel</string>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.recyclerview.widget.RecyclerView xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/workspaceRecycler"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="?attr/colorSurface"
+  android:clipToPadding="false"
+  android:paddingHorizontal="@dimen/linum_page_horizontal_padding"
+  android:paddingTop="18dp"
+  android:paddingBottom="28dp" />

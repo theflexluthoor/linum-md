@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content"
+  android:layout_marginTop="12dp"
+  app:cardBackgroundColor="?attr/colorPrimaryContainer"
+  app:cardCornerRadius="@dimen/linum_card_radius"
+  app:cardElevation="0dp"
+  app:strokeColor="?attr/colorOutlineVariant"
+  app:strokeWidth="@dimen/linum_hairline">
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="14dp">
+
+    <TextView
+      android:id="@+id/recoveryTitleText"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:text="@string/workspace_recovery_title"
+      android:textAppearance="?attr/textAppearanceTitleSmall"
+      android:textColor="?attr/colorOnPrimaryContainer" />
+
+    <TextView
+      android:id="@+id/recoverySubtitleText"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="4dp"
+      android:textAppearance="?attr/textAppearanceBodySmall"
+      android:textColor="?attr/colorOnPrimaryContainer" />
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="10dp"
+      android:gravity="end"
+      android:orientation="horizontal">
+
+      <com.google.android.material.button.MaterialButton
+        android:id="@+id/recoveryDiscardButton"
+        style="@style/Widget.Material3.Button.TextButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minHeight="48dp"
+        android:text="@string/workspace_recovery_discard" />
+
+      <com.google.android.material.button.MaterialButton
+        android:id="@+id/recoveryRestoreButton"
+        style="@style/Widget.Material3.Button"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:minHeight="48dp"
+        android:text="@string/workspace_recovery_restore"
+        app:cornerRadius="@dimen/linum_pill_radius" />
+    </LinearLayout>
+  </LinearLayout>
+</com.google.android.material.card.MaterialCardView>
