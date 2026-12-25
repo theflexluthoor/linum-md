@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="settings_title">Настройки</string>
+  <string name="settings_section_appearance">Внешний вид</string>
+  <string name="settings_theme_label">Тема</string>
+  <string name="settings_theme_system">Системная</string>
+  <string name="settings_theme_light">Светлая</string>
+  <string name="settings_theme_dark">Тёмная</string>
+  <string name="settings_theme_note">Холст документа всегда остаётся чисто белым в светлой теме и абсолютно чёрным в тёмной – для точного экспорта в PDF.</string>
+
+  <string name="settings_section_typography">Типографика</string>
+  <string name="settings_preview_heading">Linum MD</string>
+  <string name="settings_preview_body">Быстрое и спокойное чтение и редактирование Markdown с чистой нативной типографикой.</string>
+  <string name="settings_zoom_label">Масштаб текста</string>
+  <string name="settings_zoom_percent">%1$d%%</string>
+  <string name="settings_zoom_decrease_cd">Уменьшить масштаб текста</string>
+  <string name="settings_zoom_increase_cd">Увеличить масштаб текста</string>
+  <string name="settings_zoom_reset">Сброс</string>
+  <string name="settings_zoom_reset_cd">Сбросить масштаб до 100 процентов</string>
+
+  <string name="settings_reader_font_label">Шрифт чтения</string>
+  <string name="settings_font_sans">Без засечек</string>
+  <string name="settings_font_serif">С засечками</string>
+  <string name="settings_font_mono">Моно</string>
+
+  <string name="settings_editor_font_label">Шрифт правки</string>
+  <string name="settings_editor_font_sans">Обычный</string>
+  <string name="settings_editor_font_mono">Моноширинный</string>
+
+  <string name="settings_column_width_label">Ширина колонки</string>
+  <string name="settings_width_compact">Узкая · 560 dp</string>
+  <string name="settings_width_standard">Стандарт · 680 dp</string>
+  <string name="settings_width_wide">Широкая · 860 dp</string>
+  <string name="settings_width_full">Во всю ширину</string>
+  <string name="settings_column_width_note">Применяется на планшетах, складных экранах и в альбомной ориентации.</string>
+
+  <string name="settings_section_about">Приватность и о приложении</string>
+  <string name="settings_about_app_only">Linum MD</string>
+  <string name="settings_about_version_loading">Linum MD %1$s</string>
+  <string name="settings_about_version">Linum MD %1$s · Ядро Rust v%2$s</string>
+  <string name="settings_about_version_unavailable">Linum MD %1$s · Ядро Rust недоступно</string>
+  <string name="settings_about_license">Лицензия: GNU GPL-3.0-or-later</string>
+  <string name="settings_about_privacy">Полностью офлайн · Без доступа к сети · Без WebView · Все файлы остаются только на вашем устройстве.</string>
+</resources>
