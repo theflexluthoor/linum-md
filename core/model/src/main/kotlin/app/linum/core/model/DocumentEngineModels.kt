@@ -50,6 +50,10 @@ interface DocumentSession : Closeable {
 
     fun status(): DocumentStatus
 
+    /**
+     * Reads up to [count] lines starting at zero-based [startLine] (clamped to 2,048 lines per
+     * native call as a JNI OOM guard).
+     */
     fun readLines(startLine: Int, count: Int): List<String>
 
     fun readFullText(): String
@@ -65,4 +69,12 @@ interface DocumentSession : Closeable {
     fun search(query: String, options: SearchOptions = SearchOptions()): List<SearchMatch>
 
     fun parseRenderBlocks(): List<RenderBlock>
+
+    fun highlightLine(lineIndex: Int): List<HighlightSpan>
+
+    /**
+     * Highlights up to [count] visible lines starting at zero-based [startLine] using cached
+     * incremental multi-line lexical state (clamped to 2,048 lines per native call).
+     */
+    fun highlightViewport(startLine: Int, count: Int): List<List<HighlightSpan>>
 }
