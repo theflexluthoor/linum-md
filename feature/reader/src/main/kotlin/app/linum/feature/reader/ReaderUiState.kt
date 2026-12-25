@@ -1,6 +1,7 @@
 package app.linum.feature.reader
 
 import app.linum.core.model.DocumentId
+import app.linum.core.model.RenderBlock
 import app.linum.core.model.ScrollAnchor
 import app.linum.core.model.ZoomState
 
@@ -10,6 +11,7 @@ import app.linum.core.model.ZoomState
  */
 data class ReaderUiState(
     val documentId: DocumentId? = null,
+    val blocks: List<RenderBlock> = emptyList(),
     val anchor: ScrollAnchor = ScrollAnchor(lineIndex = 0),
     val zoom: ZoomState = ZoomState()
 )

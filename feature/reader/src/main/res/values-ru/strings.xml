@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="reader_task_checked">Выполненная задача: %1$s</string>
+  <string name="reader_task_unchecked">Невыполненная задача: %1$s</string>
+  <string name="reader_open_link_action">Открыть ссылку: %1$s</string>
+  <string name="reader_table_summary">Таблица: строк – %1$d, столбцов – %2$d. %3$s</string>
+  <string name="reader_table_truncated">Показаны первые %1$d из %2$d строк для плавного чтения.</string>
+</resources>
