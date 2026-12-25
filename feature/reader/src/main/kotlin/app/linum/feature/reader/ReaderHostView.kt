@@ -27,7 +27,9 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import app.linum.core.designsystem.LinumTokens
+import app.linum.core.model.ColumnWidthPreference
 import app.linum.core.model.PinchZoomStateMachine
+import app.linum.core.model.ReaderTypeface
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.RenderBlockNavigation
 import app.linum.core.model.ScrollAnchor
@@ -300,6 +302,25 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
         if (showBadge) {
             showZoomBadge(normalized, announce = true)
             scheduleZoomBadgeAutoHide()
+        }
+    }
+
+    /**
+     * Updates Reading typography preferences ([typeface] and [columnWidth]) while preserving the
+     * reader's current [ScrollAnchor].
+     */
+    fun setDisplayPreferences(typeface: ReaderTypeface, columnWidth: ColumnWidthPreference) {
+        cancelActivePinchPreview()
+        val pending = pendingAnchorRestore
+        val anchor = pending?.anchor ?: captureScrollAnchor()
+        val focalY = pending?.focalViewportY
+        val changed = adapter.updateDisplayPreferences(typeface, columnWidth)
+        if (changed && anchor != null && currentBlocks.isNotEmpty()) {
+            scrollToAnchorInternal(
+                anchor = anchor,
+                focalViewportY = focalY,
+                estimatedScaleRatio = 1.0f
+            )
         }
     }
 

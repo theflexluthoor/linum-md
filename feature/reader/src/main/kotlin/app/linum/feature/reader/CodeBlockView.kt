@@ -28,6 +28,7 @@ import android.widget.TextView
 import androidx.core.graphics.withTranslation
 import androidx.core.view.isVisible
 import app.linum.core.designsystem.R as DesignR
+import app.linum.core.model.ColumnWidthPreference
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.ZoomState
 import kotlin.math.ceil
@@ -35,7 +36,7 @@ import kotlin.math.ceil
 /**
  * Native monospace code-block renderer with horizontal scrolling (zero line wrapping corruption),
  * a clean header with language tag + one-tap `48 dp` copy button, and optional search match
- * highlighting, capped to Linum's `680 dp` centered editorial measure.
+ * highlighting, aligned to Linum's configurable centered editorial column width.
  */
 @SuppressLint("ViewConstructor")
 internal class CodeBlockView(
@@ -61,6 +62,7 @@ internal class CodeBlockView(
     private var boundZoom: ZoomState = ZoomState()
     private var boundSearch: ReaderSearchHighlight = ReaderSearchHighlight.EMPTY
     private var boundIsActiveSearchMatch: Boolean = false
+    private var boundColumnWidth: ColumnWidthPreference = ColumnWidthPreference.STANDARD
 
     init {
         topPadPx = palette.dp(ReaderTypography.CODE_TOP_SPACING_DP)
@@ -156,37 +158,46 @@ internal class CodeBlockView(
         block: RenderBlock.CodeBlock,
         zoom: ZoomState,
         searchHighlight: ReaderSearchHighlight = ReaderSearchHighlight.EMPTY,
-        isActiveMatchBlock: Boolean = false
+        isActiveMatchBlock: Boolean = false,
+        columnWidth: ColumnWidthPreference = ColumnWidthPreference.STANDARD
     ) {
         val isNewBlock = boundBlock != block
         val sameSearch = boundSearch.query == searchHighlight.query &&
             boundSearch.caseSensitive == searchHighlight.caseSensitive &&
             boundIsActiveSearchMatch == isActiveMatchBlock &&
             (!isActiveMatchBlock || boundSearch.activeOccurrenceInBlock == searchHighlight.activeOccurrenceInBlock)
-        if (!isNewBlock && boundZoom == zoom && sameSearch) {
+        if (!isNewBlock && boundZoom == zoom && sameSearch && boundColumnWidth == columnWidth) {
             return
         }
+        val contentChanged = isNewBlock || boundZoom != zoom || !sameSearch
+        val columnChanged = boundColumnWidth != columnWidth
         boundBlock = block
         boundZoom = zoom
         boundSearch = searchHighlight
         boundIsActiveSearchMatch = isActiveMatchBlock
+        boundColumnWidth = columnWidth
 
-        if (isNewBlock) {
-            resetCopyIconImmediately()
+        if (contentChanged) {
+            if (isNewBlock) {
+                resetCopyIconImmediately()
+            }
+
+            val hasLang = block.language.isNotBlank()
+            val hasCode = block.code.isNotEmpty()
+            val showHeader = hasLang || hasCode
+            headerRow.isVisible = showHeader
+            dividerView.isVisible = showHeader
+            languageText.text = if (hasLang) block.language else ""
+            languageText.setTextSize(TypedValue.COMPLEX_UNIT_SP, BASE_LANG_TEXT_SP * zoom.clampedScale)
+            copyButton.isVisible = hasCode
+
+            codeCanvas.bind(block.language, block.code, zoom, searchHighlight, isActiveMatchBlock)
+            if (isNewBlock) {
+                horizontalScroll.scrollTo(0, 0)
+            }
         }
-
-        val hasLang = block.language.isNotBlank()
-        val hasCode = block.code.isNotEmpty()
-        val showHeader = hasLang || hasCode
-        headerRow.isVisible = showHeader
-        dividerView.isVisible = showHeader
-        languageText.text = if (hasLang) block.language else ""
-        languageText.setTextSize(TypedValue.COMPLEX_UNIT_SP, BASE_LANG_TEXT_SP * zoom.clampedScale)
-        copyButton.isVisible = hasCode
-
-        codeCanvas.bind(block.language, block.code, zoom, searchHighlight, isActiveMatchBlock)
-        if (isNewBlock) {
-            horizontalScroll.scrollTo(0, 0)
+        if (columnChanged) {
+            requestLayout()
         }
     }
 
@@ -197,10 +208,10 @@ internal class CodeBlockView(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val marginPx = palette.dp(ReaderTypography.HORIZONTAL_MARGIN_DP)
-        val maxMeasurePx = palette.dp(ReaderTypography.MAX_MEASURE_DP)
+        val maxMeasurePx = palette.dp(boundColumnWidth.maxMeasureDp)
         val rawWidth = MeasureSpec.getSize(widthMeasureSpec)
         val totalWidth = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED && rawWidth == 0) {
-            maxMeasurePx + marginPx * 2
+            palette.dp(ReaderTypography.MAX_MEASURE_DP) + marginPx * 2
         } else {
             rawWidth.coerceAtLeast(1)
         }

@@ -17,8 +17,10 @@ import android.view.ViewConfiguration
 import androidx.core.graphics.withTranslation
 import androidx.core.view.ViewCompat
 import app.linum.core.designsystem.LinumTokens
+import app.linum.core.model.ColumnWidthPreference
 import app.linum.core.model.InlineSpan
 import app.linum.core.model.InlineStyle
+import app.linum.core.model.ReaderTypeface
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.ZoomState
 import kotlin.math.abs
@@ -41,7 +43,6 @@ internal class StaticTextBlockView(
     private val onTaskToggled: (blockIndex: Int, item: RenderBlock.ListItem, newChecked: Boolean) -> Unit
 ) : View(context) {
 
-    private val italicTypeface: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         density = context.resources.displayMetrics.density
     }
@@ -60,6 +61,8 @@ internal class StaticTextBlockView(
     private var boundSearch: ReaderSearchHighlight = ReaderSearchHighlight.EMPTY
     private var boundIsActiveSearchMatch: Boolean = false
     private var boundReadOnly: Boolean = false
+    private var boundTypeface: ReaderTypeface = ReaderTypeface.SANS
+    private var boundColumnWidth: ColumnWidthPreference = ColumnWidthPreference.STANDARD
 
     private var renderedText: CharSequence = ""
     private var activeSpans: List<InlineSpan> = emptyList()
@@ -95,19 +98,20 @@ internal class StaticTextBlockView(
         zoom: ZoomState,
         searchHighlight: ReaderSearchHighlight = ReaderSearchHighlight.EMPTY,
         isActiveMatchBlock: Boolean = false,
-        isReadOnly: Boolean = false
+        isReadOnly: Boolean = false,
+        readerTypeface: ReaderTypeface = ReaderTypeface.SANS,
+        columnWidth: ColumnWidthPreference = ColumnWidthPreference.STANDARD
     ) {
         trackingLinkTap = false
         trackingCheckboxTap = false
-        val sameSearch = boundSearch.query == searchHighlight.query &&
-            boundSearch.caseSensitive == searchHighlight.caseSensitive &&
-            boundIsActiveSearchMatch == isActiveMatchBlock &&
-            (!isActiveMatchBlock || boundSearch.activeOccurrenceInBlock == searchHighlight.activeOccurrenceInBlock)
         if (boundBlockIndex == blockIndex &&
             boundBlock == block &&
             boundZoom == zoom &&
-            sameSearch &&
+            boundSearch == searchHighlight &&
+            boundIsActiveSearchMatch == isActiveMatchBlock &&
             boundReadOnly == isReadOnly &&
+            boundTypeface == readerTypeface &&
+            boundColumnWidth == columnWidth &&
             cachedLayout != null
         ) {
             return
@@ -118,6 +122,8 @@ internal class StaticTextBlockView(
         boundSearch = searchHighlight
         boundIsActiveSearchMatch = isActiveMatchBlock
         boundReadOnly = isReadOnly
+        boundTypeface = readerTypeface
+        boundColumnWidth = columnWidth
         cachedLayout = null
         cachedLayoutWidth = -1
         checkboxHitRect.setEmpty()
@@ -128,11 +134,15 @@ internal class StaticTextBlockView(
         drawHeadingRule = false
         hasTaskCheckbox = false
 
+        val regularTf = resolveTypeface(readerTypeface, Typeface.NORMAL)
+        val boldTf = resolveTypeface(readerTypeface, Typeface.BOLD)
+        val italicTf = resolveTypeface(readerTypeface, Typeface.ITALIC)
+
         var plainText = ""
         when (block) {
             is RenderBlock.Heading -> {
                 plainText = block.text
-                textPaint.typeface = Typeface.DEFAULT_BOLD
+                textPaint.typeface = boldTf
                 textPaint.color = if (block.level == 6) palette.docTextSecondary else palette.docText
                 textPaint.textSize = spToPx(ReaderTypography.headingTextSp(block.level, zoom))
                 lineSpacingMult = ReaderTypography.headingLineMultiplier(block.level)
@@ -154,7 +164,7 @@ internal class StaticTextBlockView(
 
             is RenderBlock.Paragraph -> {
                 plainText = block.text
-                textPaint.typeface = Typeface.DEFAULT
+                textPaint.typeface = regularTf
                 textPaint.color = palette.docText
                 textPaint.textSize = spToPx(ReaderTypography.bodyTextSp(zoom))
                 lineSpacingMult = LinumTokens.READER_LINE_HEIGHT_MULTIPLIER
@@ -172,7 +182,7 @@ internal class StaticTextBlockView(
 
             is RenderBlock.BlockQuote -> {
                 plainText = block.text
-                textPaint.typeface = italicTypeface
+                textPaint.typeface = italicTf
                 textPaint.color = palette.docTextSecondary
                 textPaint.textSize = spToPx(ReaderTypography.bodyTextSp(zoom))
                 lineSpacingMult = LinumTokens.READER_LINE_HEIGHT_MULTIPLIER
@@ -190,7 +200,7 @@ internal class StaticTextBlockView(
 
             is RenderBlock.ListItem -> {
                 plainText = block.text
-                textPaint.typeface = Typeface.DEFAULT
+                textPaint.typeface = regularTf
                 textPaint.color = palette.docText
                 textPaint.textSize = spToPx(ReaderTypography.bodyTextSp(zoom))
                 lineSpacingMult = LinumTokens.READER_LINE_HEIGHT_MULTIPLIER
@@ -224,19 +234,39 @@ internal class StaticTextBlockView(
         updateAccessibilityActions(blockIndex, block, plainText, activeSpans, isReadOnly)
 
         markerPaint.textSize = textPaint.textSize
-        markerPaint.typeface = Typeface.DEFAULT
+        markerPaint.typeface = regularTf
         markerPaint.color = palette.docTextSecondary
 
         requestLayout()
         invalidate()
     }
 
+    private fun resolveTypeface(family: ReaderTypeface, style: Int): Typeface = when (family) {
+        ReaderTypeface.SANS -> when (style) {
+            Typeface.BOLD -> SANS_BOLD
+            Typeface.ITALIC -> SANS_ITALIC
+            else -> Typeface.SANS_SERIF
+        }
+
+        ReaderTypeface.SERIF -> when (style) {
+            Typeface.BOLD -> SERIF_BOLD
+            Typeface.ITALIC -> SERIF_ITALIC
+            else -> Typeface.SERIF
+        }
+
+        ReaderTypeface.MONOSPACE -> when (style) {
+            Typeface.BOLD -> MONO_BOLD
+            Typeface.ITALIC -> MONO_ITALIC
+            else -> Typeface.MONOSPACE
+        }
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val marginPx = palette.dp(ReaderTypography.HORIZONTAL_MARGIN_DP)
-        val maxMeasurePx = palette.dp(ReaderTypography.MAX_MEASURE_DP)
+        val maxMeasurePx = palette.dp(boundColumnWidth.maxMeasureDp)
         val rawWidth = MeasureSpec.getSize(widthMeasureSpec)
         val totalWidth = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED && rawWidth == 0) {
-            maxMeasurePx + marginPx * 2
+            palette.dp(ReaderTypography.MAX_MEASURE_DP) + marginPx * 2
         } else {
             rawWidth.coerceAtLeast(1)
         }
@@ -253,17 +283,7 @@ internal class StaticTextBlockView(
 
         val textWidth = (columnWidth - extraIndentPx).coerceAtLeast(1)
         val layout = ensureStaticLayout(textWidth)
-        val rawHeight = (topPadPx + layout.height + bottomPadPx).coerceAtLeast(1)
-        val measuredHeight = if (hasTaskCheckbox) {
-            maxOf(rawHeight, palette.dp(MIN_TASK_TOUCH_HEIGHT_DP))
-        } else {
-            rawHeight
-        }
-        textOriginYPx = if (hasTaskCheckbox && measuredHeight > rawHeight) {
-            ((measuredHeight - layout.height) / 2f).coerceAtLeast(topPadPx.toFloat())
-        } else {
-            topPadPx.toFloat()
-        }
+        val measuredHeight = (topPadPx + layout.height + bottomPadPx).coerceAtLeast(1)
         updateCheckboxHitRect(layout, measuredHeight)
         setMeasuredDimension(totalWidth, measuredHeight)
     }
@@ -298,12 +318,6 @@ internal class StaticTextBlockView(
             MotionEvent.ACTION_DOWN -> {
                 trackingCheckboxTap = false
                 trackingLinkTap = false
-                if (hasLinks && event.x >= textOriginXPx && findLinkAt(event.x, event.y) != null) {
-                    downX = event.x
-                    downY = event.y
-                    trackingLinkTap = true
-                    return true
-                }
                 if (hasTaskCheckbox && checkboxHitRect.contains(event.x, event.y)) {
                     downX = event.x
                     downY = event.y
@@ -336,9 +350,7 @@ internal class StaticTextBlockView(
                     val currentChecked = item?.checked
                     if (item != null && currentChecked != null && checkboxHitRect.contains(event.x, event.y)) {
                         performClick()
-                        if (!boundReadOnly) {
-                            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        }
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         onTaskToggled(boundBlockIndex, item, !currentChecked)
                         return true
                     }
@@ -441,8 +453,7 @@ internal class StaticTextBlockView(
         val halfTarget = palette.dpF(24f)
 
         val left = (markerLeft + boxSize / 2f - halfTarget).coerceAtLeast(0f)
-        // Stop strictly at textOriginXPx so leading links on the first word are never shadowed.
-        val right = (markerLeft + boxSize / 2f + halfTarget).coerceAtMost(textOriginXPx)
+        val right = (markerLeft + boxSize / 2f + halfTarget).coerceAtMost(textOriginXPx + palette.dpF(4f))
         val top = (centerY - halfTarget).coerceAtLeast(0f)
         val bottom = (centerY + halfTarget).coerceAtMost(measuredHeightPx.toFloat())
         checkboxHitRect.set(left, top, right, bottom)
@@ -589,7 +600,12 @@ internal class StaticTextBlockView(
 
     private companion object {
         const val MIN_TEXT_COLUMN_DP: Float = 120f
-        const val MIN_TASK_TOUCH_HEIGHT_DP: Float = 48f
         const val MAX_ACCESSIBILITY_LINK_ACTIONS: Int = 16
+        val SANS_BOLD: Typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        val SANS_ITALIC: Typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.ITALIC)
+        val SERIF_BOLD: Typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        val SERIF_ITALIC: Typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+        val MONO_BOLD: Typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        val MONO_ITALIC: Typeface = Typeface.create(Typeface.MONOSPACE, Typeface.ITALIC)
     }
 }

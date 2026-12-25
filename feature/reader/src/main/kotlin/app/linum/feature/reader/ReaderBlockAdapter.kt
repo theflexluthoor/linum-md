@@ -3,6 +3,8 @@ package app.linum.feature.reader
 import android.annotation.SuppressLint
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
+import app.linum.core.model.ColumnWidthPreference
+import app.linum.core.model.ReaderTypeface
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.ZoomState
 
@@ -29,6 +31,12 @@ internal class ReaderBlockAdapter(
     var isReadOnly: Boolean = false
         private set
 
+    var readerTypeface: ReaderTypeface = ReaderTypeface.SANS
+        private set
+
+    var columnWidth: ColumnWidthPreference = ColumnWidthPreference.STANDARD
+        private set
+
     @SuppressLint("NotifyDataSetChanged") // Synchronous commit avoids async DiffUtil desync with itemAnimator = null.
     fun submitBlocks(nextBlocks: List<RenderBlock>, readOnly: Boolean) {
         blocks.clear()
@@ -50,6 +58,16 @@ internal class ReaderBlockAdapter(
         if (blocks.isNotEmpty()) {
             notifyItemRangeChanged(0, blocks.size, PAYLOAD_ZOOM)
         }
+    }
+
+    fun updateDisplayPreferences(nextTypeface: ReaderTypeface, nextColumnWidth: ColumnWidthPreference): Boolean {
+        if (readerTypeface == nextTypeface && columnWidth == nextColumnWidth) return false
+        readerTypeface = nextTypeface
+        columnWidth = nextColumnWidth
+        if (blocks.isNotEmpty()) {
+            notifyItemRangeChanged(0, blocks.size, PAYLOAD_DISPLAY_PREFS)
+        }
+        return true
     }
 
     fun updateSearchHighlight(nextHighlight: ReaderSearchHighlight) {
@@ -132,24 +150,29 @@ internal class ReaderBlockAdapter(
                 zoom = currentZoom,
                 searchHighlight = searchHighlight,
                 isActiveMatchBlock = isActiveMatch,
-                isReadOnly = isReadOnly
+                isReadOnly = isReadOnly,
+                readerTypeface = readerTypeface,
+                columnWidth = columnWidth
             )
 
             is CodeBlockHolder -> holder.view.bind(
                 block = block as RenderBlock.CodeBlock,
                 zoom = currentZoom,
                 searchHighlight = searchHighlight,
-                isActiveMatchBlock = isActiveMatch
+                isActiveMatchBlock = isActiveMatch,
+                columnWidth = columnWidth
             )
 
             is TableBlockHolder -> holder.view.bind(
                 table = block as RenderBlock.Table,
                 zoom = currentZoom,
                 searchHighlight = searchHighlight,
-                isActiveMatchBlock = isActiveMatch
+                isActiveMatchBlock = isActiveMatch,
+                readerTypeface = readerTypeface,
+                columnWidth = columnWidth
             )
 
-            is ThematicBreakHolder -> Unit
+            is ThematicBreakHolder -> holder.view.bind(columnWidth)
         }
     }
 
@@ -168,6 +191,7 @@ internal class ReaderBlockAdapter(
         private const val TYPE_THEMATIC_BREAK = 3
         private const val TYPE_TABLE_BLOCK = 4
         private const val PAYLOAD_ZOOM = "zoom"
+        private const val PAYLOAD_DISPLAY_PREFS = "display_prefs"
         private const val PAYLOAD_SEARCH = "search"
         private const val PAYLOAD_TASK_TOGGLE = "task_toggle"
     }

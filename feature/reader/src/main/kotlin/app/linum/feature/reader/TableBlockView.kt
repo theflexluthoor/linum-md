@@ -17,8 +17,10 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import androidx.core.graphics.withTranslation
 import androidx.core.view.ViewCompat
+import app.linum.core.model.ColumnWidthPreference
 import app.linum.core.model.InlineSpan
 import app.linum.core.model.InlineStyle
+import app.linum.core.model.ReaderTypeface
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.TableAlignment
 import app.linum.core.model.ZoomState
@@ -50,6 +52,8 @@ internal class TableBlockView(
     private var boundZoom: ZoomState = ZoomState()
     private var boundSearch: ReaderSearchHighlight = ReaderSearchHighlight.EMPTY
     private var boundIsActiveSearchMatch: Boolean = false
+    private var boundTypeface: ReaderTypeface = ReaderTypeface.SANS
+    private var boundColumnWidth: ColumnWidthPreference = ColumnWidthPreference.STANDARD
 
     init {
         topPadPx = palette.dp(ReaderTypography.TABLE_TOP_SPACING_DP)
@@ -73,31 +77,47 @@ internal class TableBlockView(
         table: RenderBlock.Table,
         zoom: ZoomState,
         searchHighlight: ReaderSearchHighlight = ReaderSearchHighlight.EMPTY,
-        isActiveMatchBlock: Boolean = false
+        isActiveMatchBlock: Boolean = false,
+        readerTypeface: ReaderTypeface = ReaderTypeface.SANS,
+        columnWidth: ColumnWidthPreference = ColumnWidthPreference.STANDARD
     ) {
         val isNewTable = boundTable != table
         val sameSearch = boundSearch.query == searchHighlight.query &&
             boundSearch.caseSensitive == searchHighlight.caseSensitive &&
             boundIsActiveSearchMatch == isActiveMatchBlock
-        if (!isNewTable && boundZoom == zoom && sameSearch) {
+        if (!isNewTable &&
+            boundZoom == zoom &&
+            sameSearch &&
+            boundTypeface == readerTypeface &&
+            boundColumnWidth == columnWidth
+        ) {
             return
         }
+        val gridChanged = isNewTable || boundZoom != zoom || !sameSearch || boundTypeface != readerTypeface
+        val columnChanged = boundColumnWidth != columnWidth
         boundTable = table
         boundZoom = zoom
         boundSearch = searchHighlight
         boundIsActiveSearchMatch = isActiveMatchBlock
-        gridView.bind(table, zoom, searchHighlight, isActiveMatchBlock)
-        if (isNewTable) {
-            scrollView.scrollTo(0, 0)
+        boundTypeface = readerTypeface
+        boundColumnWidth = columnWidth
+        if (gridChanged) {
+            gridView.bind(table, zoom, searchHighlight, isActiveMatchBlock, readerTypeface)
+            if (isNewTable) {
+                scrollView.scrollTo(0, 0)
+            }
+        }
+        if (columnChanged) {
+            requestLayout()
         }
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val marginPx = palette.dp(ReaderTypography.HORIZONTAL_MARGIN_DP)
-        val maxMeasurePx = palette.dp(ReaderTypography.MAX_MEASURE_DP)
+        val maxMeasurePx = palette.dp(boundColumnWidth.maxMeasureDp)
         val rawWidth = MeasureSpec.getSize(widthMeasureSpec)
         val totalWidth = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED && rawWidth == 0) {
-            maxMeasurePx + marginPx * 2
+            palette.dp(ReaderTypography.MAX_MEASURE_DP) + marginPx * 2
         } else {
             rawWidth.coerceAtLeast(1)
         }
@@ -176,13 +196,27 @@ internal class TableBlockView(
             model: RenderBlock.Table,
             zoom: ZoomState,
             searchHighlight: ReaderSearchHighlight,
-            isActiveMatchBlock: Boolean
+            isActiveMatchBlock: Boolean,
+            readerTypeface: ReaderTypeface
         ) {
             trackingTap = false
             table = model
             currentZoomScale = zoom.clampedScale
             currentSearch = searchHighlight
             currentIsActiveSearchMatch = isActiveMatchBlock
+            val baseTf = when (readerTypeface) {
+                ReaderTypeface.SANS -> Typeface.SANS_SERIF
+                ReaderTypeface.SERIF -> Typeface.SERIF
+                ReaderTypeface.MONOSPACE -> Typeface.MONOSPACE
+            }
+            val boldTf = when (readerTypeface) {
+                ReaderTypeface.SANS -> BOLD_SANS
+                ReaderTypeface.SERIF -> BOLD_SERIF
+                ReaderTypeface.MONOSPACE -> BOLD_MONO
+            }
+            bodyPaint.typeface = baseTf
+            headerPaint.typeface = boldTf
+            noticePaint.typeface = baseTf
             val textSizePx = TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_SP,
                 ReaderTypography.bodyTextSp(zoom) * 0.92f,
@@ -498,5 +532,8 @@ internal class TableBlockView(
         const val MAX_A11Y_PREVIEW_ROWS: Int = 6
         const val MAX_A11Y_PREVIEW_CHARS: Int = 400
         const val MAX_ACCESSIBILITY_LINK_ACTIONS: Int = 16
+        val BOLD_SANS: Typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        val BOLD_SERIF: Typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        val BOLD_MONO: Typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
     }
 }
