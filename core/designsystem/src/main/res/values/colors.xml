@@ -31,4 +31,14 @@
   <color name="linum_doc_divider">#E0E0E0</color>
   <color name="linum_doc_search_highlight">#DCE8D5</color>
   <color name="linum_doc_search_highlight_active">#A8C69F</color>
+
+  <!-- Linum Day Editor Syntax Tokens (WCAG AA+ contrast on pure #FFFFFF paper) -->
+  <color name="linum_syntax_marker">#5A6E56</color>
+  <color name="linum_syntax_accent">#475D43</color>
+  <color name="linum_syntax_link">#29527A</color>
+  <color name="linum_syntax_link_url">#496684</color>
+  <color name="linum_syntax_code_text">#1F2E1D</color>
+  <color name="linum_syntax_code_bg">#14475D43</color>
+  <color name="linum_syntax_html">#765334</color>
+  <color name="linum_syntax_punctuation">#707070</color>
 </resources>

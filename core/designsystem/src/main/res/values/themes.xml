@@ -35,5 +35,15 @@
     <item name="linumDocDivider">@color/linum_doc_divider</item>
     <item name="linumDocSearchHighlight">@color/linum_doc_search_highlight</item>
     <item name="linumDocSearchHighlightActive">@color/linum_doc_search_highlight_active</item>
+
+    <!-- Markdown Editor Syntax Tokens -->
+    <item name="linumSyntaxMarker">@color/linum_syntax_marker</item>
+    <item name="linumSyntaxAccent">@color/linum_syntax_accent</item>
+    <item name="linumSyntaxLink">@color/linum_syntax_link</item>
+    <item name="linumSyntaxLinkUrl">@color/linum_syntax_link_url</item>
+    <item name="linumSyntaxCodeText">@color/linum_syntax_code_text</item>
+    <item name="linumSyntaxCodeBg">@color/linum_syntax_code_bg</item>
+    <item name="linumSyntaxHtml">@color/linum_syntax_html</item>
+    <item name="linumSyntaxPunctuation">@color/linum_syntax_punctuation</item>
   </style>
 </resources>

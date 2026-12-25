@@ -8,4 +8,14 @@
   <attr name="linumDocDivider" format="color" />
   <attr name="linumDocSearchHighlight" format="color" />
   <attr name="linumDocSearchHighlightActive" format="color" />
+
+  <!-- Calm botanical Markdown syntax tokens on strict document canvas -->
+  <attr name="linumSyntaxMarker" format="color" />
+  <attr name="linumSyntaxAccent" format="color" />
+  <attr name="linumSyntaxLink" format="color" />
+  <attr name="linumSyntaxLinkUrl" format="color" />
+  <attr name="linumSyntaxCodeText" format="color" />
+  <attr name="linumSyntaxCodeBg" format="color" />
+  <attr name="linumSyntaxHtml" format="color" />
+  <attr name="linumSyntaxPunctuation" format="color" />
 </resources>
