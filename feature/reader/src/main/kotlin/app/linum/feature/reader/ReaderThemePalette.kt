@@ -7,10 +7,12 @@ import androidx.annotation.ColorInt
 import androidx.appcompat.R as AppCompatR
 import androidx.core.content.ContextCompat
 import app.linum.core.designsystem.R as DesignR
+import com.google.android.material.R as MaterialR
 
 /**
- * Pre-resolved color and metric snapshot for the strict Document Canvas
- * (`#FFFFFF`/`#000000` day paper, `#000000`/`#FFFFFF` AMOLED night).
+ * Pre-resolved color and metric snapshot separating the strict Document Canvas
+ * (`#FFFFFF`/`#000000` day paper, `#000000`/`#FFFFFF` AMOLED night) from transient Linum
+ * chrome overlays such as the floating pinch-to-zoom percentage pill.
  */
 internal data class ReaderThemePalette(
     @param:ColorInt val docBackground: Int,
@@ -19,6 +21,9 @@ internal data class ReaderThemePalette(
     @param:ColorInt val docCodeBackground: Int,
     @param:ColorInt val docDivider: Int,
     @param:ColorInt val accentPrimary: Int,
+    @param:ColorInt val chromeSurfaceHigh: Int,
+    @param:ColorInt val chromeOnSurface: Int,
+    @param:ColorInt val chromeOutlineVariant: Int,
     val density: Float
 ) {
     fun dp(value: Float): Int = (value * density + 0.5f).toInt()
@@ -40,6 +45,17 @@ internal data class ReaderThemePalette(
             ),
             docDivider = resolveColor(context, DesignR.attr.linumDocDivider, DesignR.color.linum_doc_divider),
             accentPrimary = resolveColor(context, AppCompatR.attr.colorPrimary, DesignR.color.linum_primary),
+            chromeSurfaceHigh = resolveColor(
+                context,
+                MaterialR.attr.colorSurfaceContainerHigh,
+                DesignR.color.linum_surface_container_high
+            ),
+            chromeOnSurface = resolveColor(context, MaterialR.attr.colorOnSurface, DesignR.color.linum_on_surface),
+            chromeOutlineVariant = resolveColor(
+                context,
+                MaterialR.attr.colorOutlineVariant,
+                DesignR.color.linum_outline_variant
+            ),
             density = context.resources.displayMetrics.density
         )
 

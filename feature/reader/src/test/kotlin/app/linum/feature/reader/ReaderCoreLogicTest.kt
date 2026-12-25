@@ -7,6 +7,7 @@ import app.linum.core.model.ScrollAnchor
 import app.linum.core.model.ZoomState
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -273,5 +274,160 @@ class ReaderCoreLogicTest {
         )
         assertEquals(1, endOfLineIdx)
         assertEquals("https://linum.app", ReaderLinkHitTest.findLinkTargetAtChar(endOfLineIdx, spans))
+    }
+
+    @Test
+    fun pinchStateMachineHandlesNonStickyStartMagneticDefaultSnapAndInstantBoundReversal() {
+        val sm = ReaderPinchStateMachine()
+
+        // Starting at 100%: zooming away should NOT stick to 100%.
+        sm.onGestureStart(ZoomState(1.0f))
+        assertTrue(sm.isActive)
+        val tinyZoomIn = sm.onScaleFactor(1.02f)
+        assertEquals(1.02f, tinyZoomIn.targetZoom.clampedScale, 0.001f)
+        assertEquals(1.02f, tinyZoomIn.visualScaleRatio, 0.001f)
+        assertFalse(tinyZoomIn.triggerHaptic)
+
+        // Zooming past MAX_SCALE clamps immediately and triggers one-shot boundary haptic.
+        sm.onScaleFactor(1.8f) // 1.836
+        val hitMax = sm.onScaleFactor(1.5f) // clamped to 2.20
+        assertEquals(ZoomState.MAX_SCALE, hitMax.targetZoom.clampedScale, 0.001f)
+        assertTrue(hitMax.triggerHaptic)
+
+        // Continuing past MAX_SCALE does not spam haptics.
+        val stillMax = sm.onScaleFactor(1.2f)
+        assertEquals(ZoomState.MAX_SCALE, stillMax.targetZoom.clampedScale, 0.001f)
+        assertFalse(stillMax.triggerHaptic)
+
+        // Reversing immediately reduces scale with zero dead-travel!
+        val reversed = sm.onScaleFactor(0.90f)
+        assertEquals(ZoomState.MAX_SCALE * 0.90f, reversed.targetZoom.clampedScale, 0.001f)
+        assertFalse(reversed.triggerHaptic)
+
+        // Pinching back near 100% magnetically snaps cleanly with one-shot haptic.
+        val snapFrame = sm.onScaleFactor(1.01f / reversed.targetZoom.clampedScale)
+        assertEquals(ZoomState.DEFAULT_SCALE, snapFrame.targetZoom.clampedScale, 0.001f)
+        assertTrue(snapFrame.triggerHaptic)
+
+        // Staying inside snap window (including hysteresis exit band) does not re-trigger haptic.
+        val insideSnap = sm.onScaleFactor(0.995f)
+        assertEquals(ZoomState.DEFAULT_SCALE, insideSnap.targetZoom.clampedScale, 0.001f)
+        assertFalse(insideSnap.triggerHaptic)
+
+        // Micro-jitter at 1.028 (between ENTER=0.025 and EXIT=0.032) remains smoothly snapped without chatter.
+        val hysteresisHold = sm.onScaleFactor(1.028f / 1.005f)
+        assertEquals(ZoomState.DEFAULT_SCALE, hysteresisHold.targetZoom.clampedScale, 0.001f)
+        assertFalse(hysteresisHold.triggerHaptic)
+
+        // Pulling cleanly past EXIT=0.032 breaks out of magnetic snap smoothly.
+        val exitSnap = sm.onScaleFactor(1.045f / 1.028f)
+        assertTrue(exitSnap.targetZoom.clampedScale > 1.032f)
+        assertFalse(exitSnap.triggerHaptic)
+
+        assertTrue(sm.onGestureEnd().clampedScale > 1.032f)
+        assertFalse(sm.isActive)
+
+        // Calling onScaleFactor when inactive is a safe no-op.
+        val inactiveFrame = sm.onScaleFactor(1.5f)
+        assertFalse(inactiveFrame.triggerHaptic)
+
+        // Starting AT MIN_SCALE: continuing below MIN does not spam haptic; reversing & returning triggers once.
+        sm.onGestureStart(ZoomState(ZoomState.MIN_SCALE))
+        assertFalse(sm.onScaleFactor(0.8f).triggerHaptic)
+        val movedUp = sm.onScaleFactor(1.2f)
+        assertTrue(movedUp.targetZoom.clampedScale > ZoomState.MIN_SCALE)
+        assertFalse(movedUp.triggerHaptic)
+        val backToMin = sm.onScaleFactor(0.7f)
+        assertEquals(ZoomState.MIN_SCALE, backToMin.targetZoom.clampedScale, 0.001f)
+        assertTrue(backToMin.triggerHaptic)
+        sm.onGestureEnd()
+
+        // Cancel reverts cleanly to start scale and guards invalid/NaN/negative/infinite/spike scale factors.
+        sm.onGestureStart(ZoomState(1.30f))
+        assertEquals(1.30f, sm.onScaleFactor(Float.NaN).targetZoom.clampedScale, 0.001f)
+        assertEquals(1.30f, sm.onScaleFactor(Float.POSITIVE_INFINITY).targetZoom.clampedScale, 0.001f)
+        assertEquals(1.30f, sm.onScaleFactor(-1.2f).targetZoom.clampedScale, 0.001f)
+        assertEquals(1.30f, sm.onScaleFactor(0f).targetZoom.clampedScale, 0.001f)
+        // Extreme single-frame spike (10x) is clamped to MAX_FRAME_FACTOR (2.0x) then MAX_SCALE.
+        assertEquals(ZoomState.MAX_SCALE, sm.onScaleFactor(10.0f).targetZoom.clampedScale, 0.001f)
+        val cancelled = sm.onGestureCancel()
+        assertEquals(1.30f, cancelled.clampedScale, 0.001f)
+        assertFalse(sm.isActive)
+
+        // Reflow commit dead-zone & percentage boundary check.
+        assertFalse(ReaderPinchStateMachine.shouldCommitReflow(ZoomState(1.00f), ZoomState(1.002f)))
+        assertTrue(ReaderPinchStateMachine.shouldCommitReflow(ZoomState(1.00f), ZoomState(1.01f)))
+        // Delta < 0.005 yet rounds to a different displayed percent (100% -> 101%) must commit.
+        assertTrue(ReaderPinchStateMachine.shouldCommitReflow(ZoomState(1.004f), ZoomState(1.006f)))
+    }
+
+    @Test
+    fun readerScrollMathComputesFocalAnchoringAndClampsTopBlock() {
+        // Focal Y at 800px inside a block positioned at top=700px, height=200px -> midpoint 0.5.
+        assertEquals(0.5f, ReaderScrollMath.captureFocalBlockFraction(700, 200, 800f), 0.001f)
+        assertEquals(0f, ReaderScrollMath.captureFocalBlockFraction(700, 200, 500f), 0.001f)
+        assertEquals(1f, ReaderScrollMath.captureFocalBlockFraction(700, 200, 950f), 0.001f)
+        assertEquals(0f, ReaderScrollMath.captureFocalBlockFraction(0, 0, 100f), 0.001f)
+        assertEquals(0f, ReaderScrollMath.captureFocalBlockFraction(0, -10, 100f), 0.001f)
+        assertEquals(0f, ReaderScrollMath.captureFocalBlockFraction(0, 100, Float.NaN), 0.001f)
+
+        // Post-reflow height=300px, fraction=0.5, focalY=800, paddingTop=48 -> offset = 800 - 48 - 150 = 602.
+        // Placing block top at paddingTop + 602 = 650 means midpoint 650 + 150 = 800 == focalY!
+        assertEquals(
+            602,
+            ReaderScrollMath.computeFocalLayoutOffsetPx(
+                blockIndex = 12,
+                childHeightPx = 300,
+                blockFraction = 0.5f,
+                focalYPx = 800f,
+                paddingTopPx = 48
+            )
+        )
+
+        // When focalY == paddingTop, reduces to exact top-of-viewport offset (-height * fraction).
+        assertEquals(
+            -150,
+            ReaderScrollMath.computeFocalLayoutOffsetPx(
+                blockIndex = 12,
+                childHeightPx = 300,
+                blockFraction = 0.5f,
+                focalYPx = 48f,
+                paddingTopPx = 48
+            )
+        )
+
+        // Block 0 never pushes below paddingTop (clamped <= 0), but preserves negative mid-block offsets.
+        assertEquals(
+            0,
+            ReaderScrollMath.computeFocalLayoutOffsetPx(
+                blockIndex = 0,
+                childHeightPx = 120,
+                blockFraction = 0.2f,
+                focalYPx = 400f,
+                paddingTopPx = 48
+            )
+        )
+        assertEquals(
+            -100,
+            ReaderScrollMath.computeFocalLayoutOffsetPx(
+                blockIndex = 0,
+                childHeightPx = 200,
+                blockFraction = 0.5f,
+                focalYPx = 48f,
+                paddingTopPx = 48
+            )
+        )
+
+        // Non-finite inputs and negative child height fall back safely without throwing or overflowing.
+        assertEquals(
+            0,
+            ReaderScrollMath.computeFocalLayoutOffsetPx(
+                blockIndex = 0,
+                childHeightPx = -50,
+                blockFraction = Float.NaN,
+                focalYPx = Float.POSITIVE_INFINITY,
+                paddingTopPx = 48
+            )
+        )
     }
 }
