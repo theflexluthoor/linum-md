@@ -33,5 +33,7 @@
     <item name="linumDocTextSecondary">@color/linum_doc_text_secondary</item>
     <item name="linumDocCodeBackground">@color/linum_doc_code_background</item>
     <item name="linumDocDivider">@color/linum_doc_divider</item>
+    <item name="linumDocSearchHighlight">@color/linum_doc_search_highlight</item>
+    <item name="linumDocSearchHighlightActive">@color/linum_doc_search_highlight_active</item>
   </style>
 </resources>

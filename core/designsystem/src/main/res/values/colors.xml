@@ -29,4 +29,6 @@
   <color name="linum_doc_text_secondary">#4A4A4A</color>
   <color name="linum_doc_code_background">#F4F6F2</color>
   <color name="linum_doc_divider">#E0E0E0</color>
+  <color name="linum_doc_search_highlight">#DCE8D5</color>
+  <color name="linum_doc_search_highlight_active">#A8C69F</color>
 </resources>

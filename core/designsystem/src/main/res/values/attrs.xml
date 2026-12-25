@@ -6,4 +6,6 @@
   <attr name="linumDocTextSecondary" format="color" />
   <attr name="linumDocCodeBackground" format="color" />
   <attr name="linumDocDivider" format="color" />
+  <attr name="linumDocSearchHighlight" format="color" />
+  <attr name="linumDocSearchHighlightActive" format="color" />
 </resources>
