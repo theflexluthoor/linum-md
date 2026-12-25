@@ -16,16 +16,17 @@ permissions:
 jobs:
   rust-quality:
     name: Rust Core (fmt, clippy, test, deny)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.100.1"
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
@@ -51,7 +52,7 @@ jobs:
 
   android-build-and-test:
     name: Android Build, Lint & Unit Tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [rust-quality]
     steps:
       - uses: actions/checkout@v4
@@ -62,9 +63,10 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Install Rust Android targets
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install pinned Rust Android targets
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.100.1"
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
       - uses: Swatinem/rust-cache@v2
