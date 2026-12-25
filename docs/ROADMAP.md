@@ -17,7 +17,7 @@ Linum MD is built incrementally to production standards – no throwaway prototy
 
 ## Stage 2 – High-Speed Reading Mode
 - [x] Virtualized `RecyclerView` block renderer in `feature:reader` powered by `StaticLayout` custom Canvas views (headings, paragraphs, inline styles, safe links, blockquotes, lists/tasklists, code blocks, thematic breaks, and GFM tables).
-- [ ] Smooth two-finger pinch-to-zoom with hardware gesture preview and `ScrollAnchor`-preserving typographic reflow.
+- [x] Smooth two-finger pinch-to-zoom with hardware gesture preview and `ScrollAnchor`-preserving typographic reflow.
 - [ ] Table of Contents (TOC) drawer, fast in-document search navigation, interactive task checkboxes, and one-tap code-block copy.
 
 ## Stage 3 – Editing Mode and Instant Mode Switching

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Smooth two-finger pinch-to-zoom in `:feature:reader` (`ReaderPinchStateMachine`, hardware `scaleX`/`scaleY` gesture preview, focal `ScrollAnchor`-preserving `OnPreDrawListener` typographic reflow, floating `115%` badge with 1-tap `100%` reset and `900 ms` auto-hide) plus crash-safe atomic zoom persistence (`ReaderPreferencesStore`, `LNRP` v1) in `:core:storage`.
 - Virtualized `RecyclerView` Markdown reader (`:feature:reader`) powered by custom `StaticLayout` Canvas views (`StaticTextBlockView`, `CodeBlockView`, `TableBlockView`, `ThematicBreakView`), `SafeLinkPolicy` scheme allowlisting, editorial `680 dp` typography, and `ScrollAnchor` capture/restore wired into `MainActivity`.
 - Local SAF storage layer (`:core:storage`) and friendly Workspace UI (`:feature:workspace`, `app`) with zero forced vaults: folder browser with subfolder navigation, folder history & pinning, recent documents, new `.md` document dialog, atomic SAF saves backed by `LNRJ` crash-recovery journal (`filesDir/recovery/`), and `LNWI` workspace index persistence.
 - Incremental Markdown + GFM syntax tokenizer (`linum-highlight`) with multi-line fenced code block and HTML comment state tracking, `O(1)` convergence updates, batched viewport JNI highlighting (`nativeHighlightViewport`), and Kotlin `MarkdownTokenKind` / `FlatSpanDecoder`.
