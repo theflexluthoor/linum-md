@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="editor_hint">Начните писать в Markdown…</string>
+  <string name="editor_readonly_state">Только чтение</string>
+  <string name="editor_zoom_percent">%1$d%%</string>
+  <string name="editor_zoom_default_cd">Масштаб: %1$d%%</string>
+  <string name="editor_zoom_reset_cd">Масштаб: %1$d%%. Нажмите, чтобы сбросить до 100%%.</string>
+</resources>
