@@ -116,20 +116,28 @@
       android:layout_width="match_parent"
       android:layout_height="wrap_content" />
 
-    <!-- High-speed virtualized Read-only Markdown surface (RecyclerView + StaticLayout) -->
+    <!-- Overlapping Reading / Editing surfaces for simultaneous 130 ms cross-fade -->
     <FrameLayout
-      android:id="@+id/readerContainer"
+      android:id="@+id/documentSurfaceContainer"
       android:layout_width="match_parent"
       android:layout_height="0dp"
-      android:layout_weight="1" />
+      android:layout_weight="1">
 
-    <!-- Viewport-only Markdown editor surface (Rust incremental highlighting + pinch-to-zoom) -->
-    <FrameLayout
-      android:id="@+id/editorContainer"
-      android:layout_width="match_parent"
-      android:layout_height="0dp"
-      android:layout_weight="1"
-      android:visibility="gone" />
+      <!-- High-speed virtualized Read-only Markdown surface (RecyclerView + StaticLayout) -->
+      <FrameLayout
+        android:id="@+id/readerContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true" />
+
+      <!-- Viewport-only Markdown editor surface (Rust incremental highlighting + pinch-to-zoom) -->
+      <FrameLayout
+        android:id="@+id/editorContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:visibility="gone" />
+    </FrameLayout>
 
     <View
       android:layout_width="match_parent"

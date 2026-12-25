@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.HapticFeedbackConstants
+import android.view.ViewGroup
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,6 +15,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
@@ -75,6 +77,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var workspaceView: WorkspaceHostView
     private lateinit var readerView: ReaderHostView
     private lateinit var editorView: EditorHostView
+    private lateinit var surfaceCrossFade: SurfaceCrossFadeController
     private lateinit var readerSearchBar: ReaderSearchBarView
     private lateinit var backCallback: OnBackPressedCallback
 
@@ -117,6 +120,8 @@ class MainActivity : AppCompatActivity() {
         var content: String,
         var isDirty: Boolean,
         var editRevision: Long = 0L,
+        var lastRenderedReaderRevision: Long = -1L,
+        var lastRenderedReaderFooter: String = "",
         var lastAnchor: ScrollAnchor = ScrollAnchor(lineIndex = 0),
         var editorBound: Boolean = false
     )
@@ -230,6 +235,10 @@ class MainActivity : AppCompatActivity() {
         setupWorkspaceView()
         setupReaderView()
         setupEditorView()
+        surfaceCrossFade = SurfaceCrossFadeController(
+            readerSurface = binding.readerContainer,
+            editorSurface = binding.editorContainer
+        )
         readerView.setZoom(currentZoom, showBadge = false)
         editorView.setZoom(currentZoom, showBadge = false)
         setupDocumentChrome()
@@ -351,6 +360,7 @@ class MainActivity : AppCompatActivity() {
         readerRenderJob?.cancel()
         searchJob?.cancel()
         openDocumentJob?.cancel()
+        surfaceCrossFade.cancel()
         editorView.dispose()
         val closingSession = activeDocument?.session
         activeDocument = null
@@ -531,8 +541,18 @@ class MainActivity : AppCompatActivity() {
                         fullFallbackTextProvider = { editorView.currentText() }
                     )
                     updateDocumentHeader()
-                    scheduleEngineStatusRefresh(doc)
                     scheduleRecoveryJournalSave(doc)
+                    if (currentMode == DocumentMode.READ) {
+                        // A late IME composing commit landed during EDIT -> READ transition; keep
+                        // Reading mode strictly in sync instead of stranding the UI or dropping edits.
+                        syncActiveDocumentContentFromEditor(doc)
+                        renderDocumentIntoReader(
+                            doc = doc,
+                            animateRevealOnReady = !binding.readerContainer.isVisible
+                        )
+                    } else {
+                        scheduleEngineStatusRefresh(doc)
+                    }
                 }
 
                 override fun onZoomChanged(zoom: ZoomState) {
@@ -578,10 +598,23 @@ class MainActivity : AppCompatActivity() {
         readerPrefs.enqueueZoomSave(zoom, persistScope)
     }
 
-    private fun captureCurrentDocumentAnchor(): ScrollAnchor? = if (currentMode == DocumentMode.READ) {
-        readerView.captureScrollAnchor()
-    } else {
-        editorView.captureScrollAnchor()
+    private fun captureCurrentDocumentAnchor(): ScrollAnchor? {
+        val doc = activeDocument ?: return null
+        return when {
+            currentMode == DocumentMode.READ &&
+                ModeSwitchPlanner.canCaptureReaderAnchor(
+                    readerSurfaceVisible = binding.readerContainer.isVisible,
+                    editRevision = doc.editRevision,
+                    lastRenderedReaderRevision = doc.lastRenderedReaderRevision,
+                    isReaderParseInFlight = readerRenderJob?.isActive == true
+                ) -> readerView.captureScrollAnchor()
+
+            currentMode == DocumentMode.EDIT &&
+                binding.editorContainer.isVisible &&
+                doc.editorBound -> editorView.captureScrollAnchor()
+
+            else -> null
+        }
     }
 
     private fun handleReaderTaskToggled(blockIndex: Int, item: RenderBlock.ListItem, newChecked: Boolean) {
@@ -591,6 +624,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val previousLength = doc.content.length
+        val previousRevision = doc.editRevision
         val edit = MarkdownTaskToggle.computeToggle(doc.content, item.startLine, newChecked) ?: return
 
         doc.content = edit.updatedContent
@@ -616,6 +650,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         readerView.updateBlockAt(blockIndex, item.copy(checked = newChecked))
+        if (doc.lastRenderedReaderRevision == previousRevision) {
+            doc.lastRenderedReaderRevision = doc.editRevision
+        }
         updateDocumentHeader()
         scheduleRecoveryJournalSave(doc)
 
@@ -796,6 +833,7 @@ class MainActivity : AppCompatActivity() {
         activeSearchQuery = ""
         readerView.setSearchHighlight(ReaderSearchHighlight.EMPTY)
         if (closeBar) {
+            clearPendingSearchRestore()
             readerSearchBar.close(notifyCallback = false)
         }
     }
@@ -1147,6 +1185,7 @@ class MainActivity : AppCompatActivity() {
         recoveryDebounceJob?.cancel()
         statusUpdateJob?.cancel()
         readerRenderJob?.cancel()
+        surfaceCrossFade.cancel()
         readerView.submitBlocks(emptyList())
         editorView.clearDocument()
         val previousSession = activeDocument?.session
@@ -1200,53 +1239,116 @@ class MainActivity : AppCompatActivity() {
         binding.tocButton.isVisible = isRead
         binding.saveButton.isVisible = !isRead || doc.isDirty || doc.uriString == null
         binding.modeToggleButton.setText(if (isRead) R.string.mode_read else R.string.mode_edit)
-        binding.modeToggleButton.contentDescription = getString(
-            if (isRead) R.string.doc_switch_to_edit_cd else R.string.doc_switch_to_read_cd
+        // Preserve visible button label in accessible name (WCAG 2.5.3) while customizing action hint.
+        binding.modeToggleButton.contentDescription = null
+        ViewCompat.replaceAccessibilityAction(
+            binding.modeToggleButton,
+            AccessibilityActionCompat.ACTION_CLICK,
+            getString(if (isRead) R.string.doc_switch_to_edit_cd else R.string.doc_switch_to_read_cd),
+            null
         )
-
-        if (captureOutgoingAnchor) {
-            if (isRead && doc.editorBound) {
-                editorView.captureScrollAnchor()?.let { doc.lastAnchor = it }
-            } else if (!isRead) {
-                readerView.captureScrollAnchor()?.let { doc.lastAnchor = it }
-            }
-        }
-
-        val showView = if (isRead) binding.readerContainer else binding.editorContainer
-        val hideView = if (isRead) binding.editorContainer else binding.readerContainer
-
-        showView.animate().cancel()
-        hideView.animate().cancel()
-        hideView.isVisible = false
-        showView.isVisible = true
 
         if (isRead) {
             statusUpdateJob?.cancel()
+            // Block descendant focus BEFORE clearing EditText focus so ViewRootImpl cannot bounce
+            // focus back onto EditText while readerContainer is still hidden.
+            binding.editorContainer.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            editorView.prepareForModeExit()
             hideKeyboard()
+            if (captureOutgoingAnchor && binding.editorContainer.isVisible && doc.editorBound) {
+                doc.lastAnchor = ModeSwitchPlanner.resolveAnchorForSwitch(
+                    capturedAnchor = editorView.captureScrollAnchor(),
+                    fallbackAnchor = doc.lastAnchor
+                )
+            }
             syncActiveDocumentContentFromEditor(doc)
-            renderDocumentIntoReader(doc)
+
+            val readPaneTitle = if (captureOutgoingAnchor) getString(R.string.mode_read) else null
+            when (
+                ModeSwitchPlanner.planSwitchToRead(
+                    editRevision = doc.editRevision,
+                    lastRenderedReaderRevision = doc.lastRenderedReaderRevision,
+                    zoomLoaded = zoomLoaded,
+                    hasPendingSearchRestore = pendingRestoreSearchOpen
+                )
+            ) {
+                ReaderSwitchAction.REUSE_CACHED_BLOCKS -> {
+                    readerRenderJob?.cancel()
+                    surfaceCrossFade.crossFade(
+                        showView = binding.readerContainer,
+                        hideView = binding.editorContainer,
+                        animate = animate,
+                        paneTitle = readPaneTitle
+                    ) {
+                        readerView.scrollToAnchor(doc.lastAnchor)
+                    }
+                    if (doc.lastRenderedReaderFooter.isNotEmpty()) {
+                        binding.engineStatusText.text = doc.lastRenderedReaderFooter
+                    }
+                }
+
+                ReaderSwitchAction.PARSE_ASYNC_THEN_REVEAL -> {
+                    val deferRevealUntilParsed = animate && binding.editorContainer.isVisible
+                    if (deferRevealUntilParsed) {
+                        // Hide any still-fading stale reader surface while off-main parse runs.
+                        surfaceCrossFade.holdVisibleWhilePendingReveal(
+                            visibleView = binding.editorContainer,
+                            hiddenView = binding.readerContainer
+                        )
+                    } else {
+                        readerView.clearPendingAnchorRestore()
+                        surfaceCrossFade.revealImmediate(
+                            showView = binding.readerContainer,
+                            hideView = binding.editorContainer,
+                            paneTitle = readPaneTitle
+                        )
+                    }
+                    renderDocumentIntoReader(
+                        doc = doc,
+                        animateRevealOnReady = deferRevealUntilParsed,
+                        announcePaneOnReveal = captureOutgoingAnchor
+                    )
+                }
+            }
         } else {
+            readerView.prepareForModeExit()
+            if (captureOutgoingAnchor &&
+                ModeSwitchPlanner.canCaptureReaderAnchor(
+                    readerSurfaceVisible = binding.readerContainer.isVisible,
+                    editRevision = doc.editRevision,
+                    lastRenderedReaderRevision = doc.lastRenderedReaderRevision,
+                    isReaderParseInFlight = readerRenderJob?.isActive == true
+                )
+            ) {
+                doc.lastAnchor = ModeSwitchPlanner.resolveAnchorForSwitch(
+                    capturedAnchor = readerView.captureScrollAnchor(),
+                    fallbackAnchor = doc.lastAnchor
+                )
+            }
             activeTocSheet?.dismiss()
             activeTocSheet = null
             clearSearchState(closeBar = true)
             readerRenderJob?.cancel()
-            if (!doc.editorBound) {
-                ensureEditorBound(doc, restoreAnchor = doc.lastAnchor)
-            } else {
-                editorView.scrollToAnchor(doc.lastAnchor, alignCursorIfNeeded = captureOutgoingAnchor)
-                editorView.requestViewportHighlightNow()
+
+            val editPaneTitle = if (captureOutgoingAnchor) getString(R.string.mode_edit) else null
+            surfaceCrossFade.crossFade(
+                showView = binding.editorContainer,
+                hideView = binding.readerContainer,
+                animate = animate,
+                paneTitle = editPaneTitle
+            ) {
+                when (ModeSwitchPlanner.planSwitchToEdit(doc.editorBound)) {
+                    EditorSwitchAction.BIND_AND_REVEAL -> {
+                        ensureEditorBound(doc, restoreAnchor = doc.lastAnchor)
+                    }
+
+                    EditorSwitchAction.SCROLL_EXISTING_AND_REVEAL -> {
+                        editorView.scrollToAnchor(doc.lastAnchor, alignCursorIfNeeded = captureOutgoingAnchor)
+                        editorView.requestViewportHighlightNow()
+                    }
+                }
             }
             scheduleEngineStatusRefresh(doc, immediate = true)
-        }
-
-        if (animate) {
-            showView.alpha = 0f
-            showView.animate()
-                .alpha(1f)
-                .setDuration(LinumTokens.MODE_SWITCH_DURATION_MS)
-                .start()
-        } else {
-            showView.alpha = 1f
         }
     }
 
@@ -1257,7 +1359,11 @@ class MainActivity : AppCompatActivity() {
         val sessionClosed: Boolean = false
     )
 
-    private fun renderDocumentIntoReader(doc: ActiveDocumentState) {
+    private fun renderDocumentIntoReader(
+        doc: ActiveDocumentState,
+        animateRevealOnReady: Boolean = false,
+        announcePaneOnReveal: Boolean = false
+    ) {
         readerRenderJob?.cancel()
         val session = doc.session
         val contentSnapshot = doc.content
@@ -1270,14 +1376,43 @@ class MainActivity : AppCompatActivity() {
             }
             // Wait for the 12-byte zoom preference read to avoid a 100% -> persisted zoom flash on cold launch.
             zoomLoadJob?.join()
-            if (result.sessionClosed ||
-                activeDocument !== doc ||
-                currentMode != DocumentMode.READ ||
-                doc.editRevision != revision
-            ) {
+            if (result.sessionClosed || activeDocument !== doc || currentMode != DocumentMode.READ) {
                 return@launch
             }
-            readerView.submitBlocks(result.blocks, restoreAnchor = anchor, isReadOnly = readOnly)
+            if (doc.editRevision != revision) {
+                // Retry immediately if a late edit bumped revision while off-main parsing ran.
+                syncActiveDocumentContentFromEditor(doc)
+                renderDocumentIntoReader(
+                    doc = doc,
+                    animateRevealOnReady = animateRevealOnReady,
+                    announcePaneOnReveal = announcePaneOnReveal
+                )
+                return@launch
+            }
+            val paneTitle = if (announcePaneOnReveal) getString(R.string.mode_read) else null
+            readerView.clearPendingAnchorRestore()
+            if (animateRevealOnReady) {
+                surfaceCrossFade.crossFade(
+                    showView = binding.readerContainer,
+                    hideView = binding.editorContainer,
+                    animate = true,
+                    paneTitle = paneTitle
+                ) {
+                    readerView.submitBlocks(result.blocks, restoreAnchor = anchor, isReadOnly = readOnly)
+                }
+            } else if (!binding.readerContainer.isVisible) {
+                surfaceCrossFade.revealImmediate(
+                    showView = binding.readerContainer,
+                    hideView = binding.editorContainer,
+                    paneTitle = paneTitle
+                ) {
+                    readerView.submitBlocks(result.blocks, restoreAnchor = anchor, isReadOnly = readOnly)
+                }
+            } else {
+                readerView.submitBlocks(result.blocks, restoreAnchor = anchor, isReadOnly = readOnly)
+            }
+            doc.lastRenderedReaderRevision = revision
+            doc.lastRenderedReaderFooter = result.footer
             if (result.footer.isNotEmpty()) {
                 binding.engineStatusText.text = result.footer
             }
@@ -1590,6 +1725,7 @@ class MainActivity : AppCompatActivity() {
         recoveryDebounceJob?.cancel()
         statusUpdateJob?.cancel()
         readerRenderJob?.cancel()
+        surfaceCrossFade.cancel()
         readerView.submitBlocks(emptyList())
         editorView.clearDocument()
         val closingSession = activeDocument?.session
