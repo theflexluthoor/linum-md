@@ -12,7 +12,7 @@ Linum MD is built incrementally to production standards – no throwaway prototy
 ## Stage 1 – Document Engine and Local File Layer
 - [x] Full `DocumentStore` in `linum-core` backed by `ropey`: lifecycle management, incremental UTF-8/UTF-16 edits, bounded Undo/Redo, and linear-time Unicode search.
 - [x] Single-pass, event-driven CommonMark + GFM parser in `linum-parser` (headings, paragraphs, lists, tasklists, blockquotes, tables, fenced code, inline styles, links) with compact `LNMB` v1 binary serialization.
-- [ ] Incremental Markdown syntax tokenizer in `linum-highlight` (flat UTF-16 span arrays for visible lines).
+- [x] Incremental Markdown syntax tokenizer in `linum-highlight` (flat UTF-16 span arrays for visible lines).
 - [ ] `core:storage` layer: frictionless Android SAF file opening without forced vaults, recent files, pinned folders, atomic saves, and local crash-recovery journal.
 
 ## Stage 2 – High-Speed Reading Mode

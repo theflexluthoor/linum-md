@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Incremental Markdown + GFM syntax tokenizer (`linum-highlight`) with multi-line fenced code block and HTML comment state tracking, `O(1)` convergence updates, batched viewport JNI highlighting (`nativeHighlightViewport`), and Kotlin `MarkdownTokenKind` / `FlatSpanDecoder`.
 - Single-pass, event-driven CommonMark + GFM parser (`linum-parser`) with inline UTF-16 styles, nested lists/tasklists, blockquotes, fenced code languages, structured tables, TOC extraction, and `LNMB` v1 flat binary JNI wire codec + Kotlin decoder.
 - Thread-safe `DocumentStore`, bounded Undo/Redo history with word coalescing, linear-time Unicode KMP search (`O(n + m)`), and `NativeDocumentSession` JNI bridge (`linum-core`, `linum-jni`, `:core:model`, `:core:native-bridge`).
 - Enterprise multi-module Android workspace (`app`, `core:*`, `feature:*`, `build-logic`) targeting Gradle 9.3.1 & AGP 9.1.1.
