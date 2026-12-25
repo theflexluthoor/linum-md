@@ -74,4 +74,29 @@ internal object EditorScrollMath {
         val rawScrollY = (anchorDocumentY - safeFocalY).roundToInt()
         return rawScrollY.coerceIn(0, maxScrollY.coerceAtLeast(0))
     }
+
+    /**
+     * Determines whether switching from Reading into Editing mode should relocate the editor's
+     * caret to the start of [anchorLine].
+     *
+     * If the user already had a caret within `[anchorLine, anchorLine + visibleLineSpan]`
+     * (defaulting to [PRESERVE_CURSOR_WINDOW_LINES] before layout), the existing caret column is
+     * preserved cleanly.
+     */
+    fun shouldRepositionCursorForAnchor(
+        currentCursorLine: Int,
+        anchorLine: Int,
+        hasValidSelection: Boolean,
+        visibleLineSpan: Int = PRESERVE_CURSOR_WINDOW_LINES
+    ): Boolean {
+        if (!hasValidSelection || currentCursorLine < 0) return true
+        val safeAnchor = anchorLine.coerceAtLeast(0)
+        val safeSpan = visibleLineSpan.coerceAtLeast(PRESERVE_CURSOR_WINDOW_LINES)
+        val maxPreservedLine = (safeAnchor.toLong() + safeSpan.toLong())
+            .coerceAtMost(Int.MAX_VALUE.toLong())
+            .toInt()
+        return currentCursorLine !in safeAnchor..maxPreservedLine
+    }
+
+    const val PRESERVE_CURSOR_WINDOW_LINES: Int = 8
 }

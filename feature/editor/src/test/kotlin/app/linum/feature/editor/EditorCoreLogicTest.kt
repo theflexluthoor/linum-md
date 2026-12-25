@@ -300,6 +300,65 @@ class EditorCoreLogicTest {
                 focalViewportYPx = Float.NaN
             )
         )
+
+        // Cursor preservation on READ -> EDIT keeps carets inside the visible span and relocates distant ones.
+        assertFalse(
+            EditorScrollMath.shouldRepositionCursorForAnchor(
+                currentCursorLine = 100,
+                anchorLine = 100,
+                hasValidSelection = true
+            )
+        )
+        assertFalse(
+            EditorScrollMath.shouldRepositionCursorForAnchor(
+                currentCursorLine = 100 + EditorScrollMath.PRESERVE_CURSOR_WINDOW_LINES,
+                anchorLine = 100,
+                hasValidSelection = true
+            )
+        )
+        assertTrue(
+            EditorScrollMath.shouldRepositionCursorForAnchor(
+                currentCursorLine = 100 + EditorScrollMath.PRESERVE_CURSOR_WINDOW_LINES + 1,
+                anchorLine = 100,
+                hasValidSelection = true
+            )
+        )
+        assertFalse(
+            EditorScrollMath.shouldRepositionCursorForAnchor(
+                currentCursorLine = 125,
+                anchorLine = 100,
+                hasValidSelection = true,
+                visibleLineSpan = 30
+            )
+        )
+        assertTrue(
+            EditorScrollMath.shouldRepositionCursorForAnchor(
+                currentCursorLine = 99,
+                anchorLine = 100,
+                hasValidSelection = true
+            )
+        )
+        assertTrue(
+            EditorScrollMath.shouldRepositionCursorForAnchor(
+                currentCursorLine = -1,
+                anchorLine = 0,
+                hasValidSelection = true
+            )
+        )
+        assertFalse(
+            EditorScrollMath.shouldRepositionCursorForAnchor(
+                currentCursorLine = 3,
+                anchorLine = -5,
+                hasValidSelection = true
+            )
+        )
+        assertTrue(
+            EditorScrollMath.shouldRepositionCursorForAnchor(
+                currentCursorLine = 102,
+                anchorLine = 100,
+                hasValidSelection = false
+            )
+        )
     }
 
     @Test

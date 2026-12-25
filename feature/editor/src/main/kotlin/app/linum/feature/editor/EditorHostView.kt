@@ -27,6 +27,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityManager
+import android.view.inputmethod.BaseInputConnection
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ScrollView
@@ -466,6 +467,22 @@ class EditorHostView(
     }
 
     /**
+     * Cancels active pinch preview, halts any fling momentum, finalizes IME composing spans
+     * without dropping typed characters, and clears editor focus before leaving Editing mode.
+     *
+     * Callers should set `FOCUS_BLOCK_DESCENDANTS` on the host container immediately prior so
+     * `ViewRootImpl.rootViewRequestFocus()` cannot bounce focus back onto `editText`.
+     */
+    fun prepareForModeExit() {
+        cancelActivePinchPreview()
+        scrollView.smoothScrollBy(0, 0)
+        editText.text?.let { BaseInputConnection.removeComposingSpans(it) }
+        if (editText.hasFocus()) {
+            editText.clearFocus()
+        }
+    }
+
+    /**
      * Captures the editor's current source-level [ScrollAnchor] from the topmost visible logical
      * line, or returns `null` if no document is bound and laid out yet.
      */
@@ -899,8 +916,21 @@ class EditorHostView(
 
         if (alignCursor) {
             val textLen = editText.text?.length ?: 0
-            val offset = lineIndex.lineStartUtf16(anchor.lineIndex).coerceIn(0, textLen)
-            editText.setSelection(offset)
+            val rawSelStart = editText.selectionStart
+            val currentCursorLine = if (rawSelStart >= 0) lineIndex.lineForUtf16(rawSelStart) else -1
+            val visibleSpan = computeVisibleLogicalLines()?.let { (first, last) ->
+                (last - first).coerceAtLeast(EditorScrollMath.PRESERVE_CURSOR_WINDOW_LINES)
+            } ?: EditorScrollMath.PRESERVE_CURSOR_WINDOW_LINES
+            if (EditorScrollMath.shouldRepositionCursorForAnchor(
+                    currentCursorLine = currentCursorLine,
+                    anchorLine = anchor.lineIndex,
+                    hasValidSelection = rawSelStart >= 0 && editText.selectionEnd == rawSelStart,
+                    visibleLineSpan = visibleSpan
+                )
+            ) {
+                val offset = lineIndex.lineStartUtf16(anchor.lineIndex).coerceIn(0, textLen)
+                editText.setSelection(offset)
+            }
         }
 
         val isReadyForPreDraw = scrollView.isAttachedToWindow &&
@@ -1307,7 +1337,7 @@ class EditorHostView(
 
         override fun onVisibilityChanged(changedView: View, visibility: Int) {
             super.onVisibilityChanged(changedView, visibility)
-            if (visibility != View.VISIBLE) {
+            if (visibility != View.VISIBLE || !isShown) {
                 interceptingPinch = false
                 touchStartedOnBadge = false
                 cancelActivePinchPreview()
