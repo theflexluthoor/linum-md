@@ -123,24 +123,12 @@
       android:layout_height="0dp"
       android:layout_weight="1" />
 
-    <!-- Editable canvas (incremental UTF-16 sync to Rust DocumentSession + RecoveryJournal) -->
-    <EditText
-      android:id="@+id/editDocumentInput"
+    <!-- Viewport-only Markdown editor surface (Rust incremental highlighting + pinch-to-zoom) -->
+    <FrameLayout
+      android:id="@+id/editorContainer"
       android:layout_width="match_parent"
       android:layout_height="0dp"
       android:layout_weight="1"
-      android:background="@android:color/transparent"
-      android:gravity="top|start"
-      android:hint="@string/doc_editor_hint"
-      android:importantForAutofill="no"
-      android:inputType="textMultiLine|textCapSentences"
-      android:lineSpacingMultiplier="1.45"
-      android:paddingHorizontal="@dimen/linum_page_horizontal_padding"
-      android:paddingVertical="20dp"
-      android:scrollbars="vertical"
-      android:textColor="?attr/linumDocText"
-      android:textColorHint="?attr/linumDocTextSecondary"
-      android:textSize="@dimen/linum_body_text_size"
       android:visibility="gone" />
 
     <View

@@ -5,8 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.HapticFeedbackConstants
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -39,6 +37,8 @@ import app.linum.core.nativebridge.NativeDocumentSession
 import app.linum.core.storage.ReaderPreferencesStore
 import app.linum.core.storage.RecoveryJournal
 import app.linum.core.storage.SafDocumentStorage
+import app.linum.feature.editor.EditorCallbacks
+import app.linum.feature.editor.EditorHostView
 import app.linum.feature.reader.MarkdownTaskToggle
 import app.linum.feature.reader.ReaderCallbacks
 import app.linum.feature.reader.ReaderHostView
@@ -74,6 +74,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var workspaceController: WorkspaceController
     private lateinit var workspaceView: WorkspaceHostView
     private lateinit var readerView: ReaderHostView
+    private lateinit var editorView: EditorHostView
     private lateinit var readerSearchBar: ReaderSearchBarView
     private lateinit var backCallback: OnBackPressedCallback
 
@@ -82,7 +83,6 @@ class MainActivity : AppCompatActivity() {
     private var currentZoom: ZoomState = ZoomState()
     private var zoomLoaded: Boolean = false
     private var userAdjustedZoomInSession: Boolean = false
-    private var suppressEditorChanges: Boolean = false
     private var zoomLoadJob: Job? = null
     private var recoveryDebounceJob: Job? = null
     private var statusUpdateJob: Job? = null
@@ -101,6 +101,8 @@ class MainActivity : AppCompatActivity() {
     private var pendingRestoreSearchQuery: String = ""
     private var pendingRestoreSearchCaseSensitive: Boolean = false
     private var pendingRestoreSearchActiveIndex: Int = -1
+    private var pendingRestoreEditorSelStart: Int = -1
+    private var pendingRestoreEditorSelEnd: Int = -1
 
     // Persisted in savedInstanceState so process death during system CreateDocument never writes 0 bytes.
     private var pendingCreateRecoveryKey: String? = null
@@ -115,7 +117,8 @@ class MainActivity : AppCompatActivity() {
         var content: String,
         var isDirty: Boolean,
         var editRevision: Long = 0L,
-        var lastAnchor: ScrollAnchor = ScrollAnchor(lineIndex = 0)
+        var lastAnchor: ScrollAnchor = ScrollAnchor(lineIndex = 0),
+        var editorBound: Boolean = false
     )
 
     private val openFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -216,6 +219,8 @@ class MainActivity : AppCompatActivity() {
         pendingRestoreSearchQuery = savedInstanceState?.getString(KEY_SEARCH_QUERY).orEmpty()
         pendingRestoreSearchCaseSensitive = savedInstanceState?.getBoolean(KEY_SEARCH_CASE_SENSITIVE, false) ?: false
         pendingRestoreSearchActiveIndex = savedInstanceState?.getInt(KEY_SEARCH_ACTIVE_INDEX, -1) ?: -1
+        pendingRestoreEditorSelStart = savedInstanceState?.getInt(KEY_EDITOR_SEL_START, -1) ?: -1
+        pendingRestoreEditorSelEnd = savedInstanceState?.getInt(KEY_EDITOR_SEL_END, -1) ?: -1
         pendingCreateRecoveryKey = savedInstanceState?.getString(KEY_PENDING_CREATE_KEY)
         pendingSaveAsAfterAction = savedInstanceState?.getBoolean(KEY_PENDING_SAVE_AS_AFTER, false) ?: false
 
@@ -224,7 +229,9 @@ class MainActivity : AppCompatActivity() {
 
         setupWorkspaceView()
         setupReaderView()
+        setupEditorView()
         readerView.setZoom(currentZoom, showBadge = false)
+        editorView.setZoom(currentZoom, showBadge = false)
         setupDocumentChrome()
         applyEdgeToEdgeInsets()
         setupBackNavigation()
@@ -234,9 +241,14 @@ class MainActivity : AppCompatActivity() {
             zoomLoadJob = lifecycleScope.launch {
                 val persistedZoom = readerPrefs.loadZoom()
                 zoomLoaded = true
-                if (!userAdjustedZoomInSession && !readerView.isPinchActive && persistedZoom != currentZoom) {
+                if (!userAdjustedZoomInSession &&
+                    !readerView.isPinchActive &&
+                    !editorView.isPinchActive &&
+                    persistedZoom != currentZoom
+                ) {
                     currentZoom = persistedZoom
                     readerView.setZoom(persistedZoom, showBadge = false)
+                    editorView.setZoom(persistedZoom, showBadge = false)
                 }
             }
         }
@@ -305,9 +317,7 @@ class MainActivity : AppCompatActivity() {
         outState.putBoolean(KEY_PENDING_SAVE_AS_AFTER, pendingSaveAsAfterAction)
 
         activeDocument?.let { doc ->
-            if (currentMode == DocumentMode.READ) {
-                readerView.captureScrollAnchor()?.let { doc.lastAnchor = it }
-            }
+            captureCurrentDocumentAnchor()?.let { doc.lastAnchor = it }
             doc.uriString?.let { outState.putString(KEY_ACTIVE_DOC_URI, it) }
             outState.putString(KEY_ACTIVE_DOC_NAME, doc.displayName)
             outState.putString(KEY_ACTIVE_DOC_RECOVERY_KEY, doc.recoveryKey)
@@ -315,6 +325,10 @@ class MainActivity : AppCompatActivity() {
             outState.putBoolean(KEY_ACTIVE_DOC_READ_ONLY, doc.isReadOnly)
             outState.putInt(KEY_ACTIVE_DOC_ANCHOR_LINE, doc.lastAnchor.lineIndex)
             outState.putFloat(KEY_ACTIVE_DOC_ANCHOR_FRAC, doc.lastAnchor.lineProgressFraction)
+            if (currentMode == DocumentMode.EDIT && doc.editorBound) {
+                outState.putInt(KEY_EDITOR_SEL_START, editorView.selectionStartUtf16)
+                outState.putInt(KEY_EDITOR_SEL_END, editorView.selectionEndUtf16)
+            }
         }
         workspaceController.state.value.activeFolder?.let { active ->
             outState.putString(KEY_ACTIVE_FOLDER_URI, active.folder.treeUriString)
@@ -337,6 +351,7 @@ class MainActivity : AppCompatActivity() {
         readerRenderJob?.cancel()
         searchJob?.cancel()
         openDocumentJob?.cancel()
+        editorView.dispose()
         val closingSession = activeDocument?.session
         activeDocument = null
         closeSessionAsync(closingSession)
@@ -450,11 +465,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 override fun onZoomChanged(zoom: ZoomState) {
-                    userAdjustedZoomInSession = true
-                    zoomLoaded = true
-                    currentZoom = zoom
-                    val persistScope = (application as? LinumApplication)?.appIoScope ?: lifecycleScope
-                    readerPrefs.enqueueZoomSave(zoom, persistScope)
+                    onSurfaceZoomChanged(zoom, fromReader = true)
                 }
 
                 override fun onTaskToggled(blockIndex: Int, item: RenderBlock.ListItem, newChecked: Boolean) {
@@ -502,6 +513,77 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun setupEditorView() {
+        editorView = EditorHostView(
+            container = binding.editorContainer,
+            coroutineScope = lifecycleScope,
+            callbacks = object : EditorCallbacks {
+                override fun onDocumentEdited(startUtf16: Int, beforeLenUtf16: Int, inserted: String) {
+                    val doc = activeDocument ?: return
+                    if (doc.isReadOnly) return
+                    doc.isDirty = true
+                    doc.editRevision += 1L
+                    applyIncrementalEditToSession(
+                        doc = doc,
+                        startUtf16 = startUtf16,
+                        beforeLenUtf16 = beforeLenUtf16,
+                        inserted = inserted,
+                        fullFallbackTextProvider = { editorView.currentText() }
+                    )
+                    updateDocumentHeader()
+                    scheduleEngineStatusRefresh(doc)
+                    scheduleRecoveryJournalSave(doc)
+                }
+
+                override fun onZoomChanged(zoom: ZoomState) {
+                    onSurfaceZoomChanged(zoom, fromReader = false)
+                }
+            }
+        )
+    }
+
+    private fun syncActiveDocumentContentFromEditor(doc: ActiveDocumentState) {
+        if (doc.editorBound) {
+            doc.content = editorView.currentText()
+        }
+    }
+
+    private fun ensureEditorBound(doc: ActiveDocumentState, restoreAnchor: ScrollAnchor?) {
+        if (doc.editorBound) return
+        val selStart = pendingRestoreEditorSelStart
+        val selEnd = pendingRestoreEditorSelEnd
+        pendingRestoreEditorSelStart = -1
+        pendingRestoreEditorSelEnd = -1
+        editorView.bindDocument(
+            text = doc.content,
+            session = doc.session,
+            isReadOnly = doc.isReadOnly,
+            restoreAnchor = restoreAnchor,
+            restoreSelectionStart = selStart,
+            restoreSelectionEnd = selEnd
+        )
+        doc.editorBound = true
+    }
+
+    private fun onSurfaceZoomChanged(zoom: ZoomState, fromReader: Boolean) {
+        userAdjustedZoomInSession = true
+        zoomLoaded = true
+        currentZoom = zoom
+        if (fromReader) {
+            editorView.setZoom(zoom, showBadge = false)
+        } else {
+            readerView.setZoom(zoom, showBadge = false)
+        }
+        val persistScope = (application as? LinumApplication)?.appIoScope ?: lifecycleScope
+        readerPrefs.enqueueZoomSave(zoom, persistScope)
+    }
+
+    private fun captureCurrentDocumentAnchor(): ScrollAnchor? = if (currentMode == DocumentMode.READ) {
+        readerView.captureScrollAnchor()
+    } else {
+        editorView.captureScrollAnchor()
+    }
+
     private fun handleReaderTaskToggled(blockIndex: Int, item: RenderBlock.ListItem, newChecked: Boolean) {
         val doc = activeDocument ?: return
         if (doc.isReadOnly) {
@@ -519,19 +601,19 @@ class MainActivity : AppCompatActivity() {
             startUtf16 = edit.startUtf16,
             beforeLenUtf16 = edit.endUtf16 - edit.startUtf16,
             inserted = edit.replacement,
-            fullFallbackText = edit.updatedContent,
+            fullFallbackTextProvider = { edit.updatedContent },
             allowCoalesce = false
         )
 
-        // Apply O(1) 1-char edit in-place when lengths match to avoid full Editable rebuild and cursor wipe.
-        suppressEditorChanges = true
-        val editable = binding.editDocumentInput.text
-        if (editable != null && editable.length == previousLength && edit.endUtf16 <= editable.length) {
-            editable.replace(edit.startUtf16, edit.endUtf16, edit.replacement)
-        } else {
-            binding.editDocumentInput.setText(edit.updatedContent)
+        if (doc.editorBound) {
+            editorView.applyExternalEdit(
+                startUtf16 = edit.startUtf16,
+                endUtf16 = edit.endUtf16,
+                replacement = edit.replacement,
+                expectedPreviousLength = previousLength,
+                fallbackFullText = edit.updatedContent
+            )
         }
-        suppressEditorChanges = false
 
         readerView.updateBlockAt(blockIndex, item.copy(checked = newChecked))
         updateDocumentHeader()
@@ -769,40 +851,6 @@ class MainActivity : AppCompatActivity() {
             }
             updateDocumentModeUi(animate = true)
         }
-
-        // Incremental UTF-16 TextWatcher keeps Rust Rope edits O(log n) instead of full-buffer replacement.
-        binding.editDocumentInput.addTextChangedListener(
-            object : TextWatcher {
-                private var pendingStart: Int = 0
-                private var pendingBefore: Int = 0
-                private var pendingCount: Int = 0
-
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
-                    if (suppressEditorChanges) return
-                    pendingStart = start
-                    pendingBefore = count
-                    pendingCount = after
-                }
-
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-
-                override fun afterTextChanged(editable: Editable?) {
-                    if (suppressEditorChanges || editable == null) return
-                    val doc = activeDocument ?: return
-                    val inserted = editable.subSequence(pendingStart, pendingStart + pendingCount).toString()
-                    val fullText = editable.toString()
-                    if (fullText == doc.content) return
-
-                    doc.content = fullText
-                    doc.isDirty = true
-                    doc.editRevision += 1L
-                    applyIncrementalEditToSession(doc, pendingStart, pendingBefore, inserted, fullText)
-                    updateDocumentHeader()
-                    scheduleEngineStatusRefresh(doc)
-                    scheduleRecoveryJournalSave(doc)
-                }
-            }
-        )
     }
 
     private fun setupBackNavigation() {
@@ -1100,20 +1148,18 @@ class MainActivity : AppCompatActivity() {
         statusUpdateJob?.cancel()
         readerRenderJob?.cancel()
         readerView.submitBlocks(emptyList())
+        editorView.clearDocument()
         val previousSession = activeDocument?.session
         activeDocument = nextDoc
         currentMode = mode
         closeSessionAsync(previousSession)
 
-        suppressEditorChanges = true
-        binding.editDocumentInput.setText(nextDoc.content)
-        suppressEditorChanges = false
-
         renderScreenVisibility()
         updateDocumentHeader()
-        updateDocumentModeUi(animate = false, captureReaderAnchor = false)
-        if (mode == DocumentMode.EDIT) {
-            scheduleEngineStatusRefresh(nextDoc, immediate = true)
+        updateDocumentModeUi(animate = false, captureOutgoingAnchor = false)
+        if (mode == DocumentMode.READ) {
+            pendingRestoreEditorSelStart = -1
+            pendingRestoreEditorSelEnd = -1
         }
     }
 
@@ -1147,7 +1193,7 @@ class MainActivity : AppCompatActivity() {
         binding.saveButton.alpha = if (doc.isDirty || doc.uriString == null) 1.0f else 0.55f
     }
 
-    private fun updateDocumentModeUi(animate: Boolean, captureReaderAnchor: Boolean = true) {
+    private fun updateDocumentModeUi(animate: Boolean, captureOutgoingAnchor: Boolean = true) {
         val doc = activeDocument ?: return
         val isRead = currentMode == DocumentMode.READ
         binding.searchButton.isVisible = isRead
@@ -1158,26 +1204,41 @@ class MainActivity : AppCompatActivity() {
             if (isRead) R.string.doc_switch_to_edit_cd else R.string.doc_switch_to_read_cd
         )
 
+        if (captureOutgoingAnchor) {
+            if (isRead && doc.editorBound) {
+                editorView.captureScrollAnchor()?.let { doc.lastAnchor = it }
+            } else if (!isRead) {
+                readerView.captureScrollAnchor()?.let { doc.lastAnchor = it }
+            }
+        }
+
+        val showView = if (isRead) binding.readerContainer else binding.editorContainer
+        val hideView = if (isRead) binding.editorContainer else binding.readerContainer
+
+        showView.animate().cancel()
+        hideView.animate().cancel()
+        hideView.isVisible = false
+        showView.isVisible = true
+
         if (isRead) {
             statusUpdateJob?.cancel()
             hideKeyboard()
+            syncActiveDocumentContentFromEditor(doc)
             renderDocumentIntoReader(doc)
         } else {
             activeTocSheet?.dismiss()
             activeTocSheet = null
             clearSearchState(closeBar = true)
             readerRenderJob?.cancel()
-            if (captureReaderAnchor) {
-                readerView.captureScrollAnchor()?.let { doc.lastAnchor = it }
+            if (!doc.editorBound) {
+                ensureEditorBound(doc, restoreAnchor = doc.lastAnchor)
+            } else {
+                editorView.scrollToAnchor(doc.lastAnchor, alignCursorIfNeeded = captureOutgoingAnchor)
+                editorView.requestViewportHighlightNow()
             }
+            scheduleEngineStatusRefresh(doc, immediate = true)
         }
-        val showView = if (isRead) binding.readerContainer else binding.editDocumentInput
-        val hideView = if (isRead) binding.editDocumentInput else binding.readerContainer
 
-        showView.animate().cancel()
-        hideView.animate().cancel()
-        hideView.isVisible = false
-        showView.isVisible = true
         if (animate) {
             showView.alpha = 0f
             showView.animate()
@@ -1327,7 +1388,7 @@ class MainActivity : AppCompatActivity() {
         startUtf16: Int,
         beforeLenUtf16: Int,
         inserted: String,
-        fullFallbackText: String,
+        fullFallbackTextProvider: () -> String,
         allowCoalesce: Boolean = true
     ) {
         val session = doc.session ?: return
@@ -1335,6 +1396,8 @@ class MainActivity : AppCompatActivity() {
             session.editUtf16(startUtf16, startUtf16 + beforeLenUtf16, inserted, allowCoalesce = allowCoalesce)
         }.isSuccess
         if (!incrementalOk) {
+            val fullFallbackText = fullFallbackTextProvider()
+            doc.content = fullFallbackText
             runCatching {
                 val len = session.status().utf16Units
                 session.editUtf16(0, len, fullFallbackText, allowCoalesce = false)
@@ -1345,12 +1408,18 @@ class MainActivity : AppCompatActivity() {
     private fun scheduleEngineStatusRefresh(doc: ActiveDocumentState, immediate: Boolean = false) {
         statusUpdateJob?.cancel()
         val session = doc.session
-        val contentSnapshot = doc.content
         val readOnly = doc.isReadOnly
         statusUpdateJob = lifecycleScope.launch {
             if (!immediate) delay(STATUS_DEBOUNCE_MS)
+            if (activeDocument !== doc || currentMode != DocumentMode.EDIT) return@launch
+            val fallbackSnapshot = if (session == null) {
+                syncActiveDocumentContentFromEditor(doc)
+                doc.content
+            } else {
+                ""
+            }
             val statusText = withContext(Dispatchers.Default) {
-                computeEngineStatusString(session, contentSnapshot, readOnly)
+                computeEditorEngineStatusString(session, fallbackSnapshot, readOnly)
             }
             if (activeDocument === doc && currentMode == DocumentMode.EDIT && statusText.isNotEmpty()) {
                 binding.engineStatusText.text = statusText
@@ -1358,20 +1427,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun computeEngineStatusString(
+    private fun computeEditorEngineStatusString(
         session: NativeDocumentSession?,
-        contentSnapshot: String,
+        fallbackSnapshot: String,
         isReadOnly: Boolean
     ): String {
         val baseStatus = try {
             val version = LinumNativeBridge.engineVersion()
             if (session != null) {
-                val lines = session.status().lineCount
-                val blocks = session.parseRenderBlocks().size
-                getString(R.string.engine_status_template, version, lines, blocks)
+                // Strictly O(1) Rope metadata lookup – never re-parse full Markdown on every keystroke.
+                val status = session.status()
+                getString(R.string.engine_status_editor_template, version, status.lineCount, status.charCount)
             } else {
-                val summary = LinumNativeBridge.summarizeDocument(contentSnapshot)
-                getString(R.string.engine_status_template, version, summary.lineCount, summary.blockCount)
+                val lines = fallbackSnapshot.count { it == '\n' } + 1
+                getString(R.string.engine_status_editor_template, version, lines, fallbackSnapshot.length)
             }
         } catch (_: UnsatisfiedLinkError) {
             getString(R.string.engine_load_error)
@@ -1379,10 +1448,10 @@ class MainActivity : AppCompatActivity() {
             if (session != null && err.message?.contains("already closed") == true) {
                 return ""
             }
-            val lineCount = contentSnapshot.count { it == '\n' } + 1
+            val lineCount = fallbackSnapshot.count { it == '\n' } + 1
             getString(R.string.engine_status_fallback, lineCount)
         } catch (_: IllegalArgumentException) {
-            val lineCount = contentSnapshot.count { it == '\n' } + 1
+            val lineCount = fallbackSnapshot.count { it == '\n' } + 1
             getString(R.string.engine_status_fallback, lineCount)
         }
         return if (isReadOnly) {
@@ -1394,15 +1463,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun scheduleRecoveryJournalSave(doc: ActiveDocumentState) {
         recoveryDebounceJob?.cancel()
-        val snapshot = RecoverySnapshot(
-            key = doc.recoveryKey,
-            targetUriString = doc.uriString,
-            displayName = doc.displayName,
-            content = doc.content,
-            updatedAtEpochMillis = System.currentTimeMillis()
-        )
         recoveryDebounceJob = lifecycleScope.launch {
             delay(RECOVERY_DEBOUNCE_MS)
+            if (activeDocument !== doc || !doc.isDirty) return@launch
+            syncActiveDocumentContentFromEditor(doc)
+            val snapshot = RecoverySnapshot(
+                key = doc.recoveryKey,
+                targetUriString = doc.uriString,
+                displayName = doc.displayName,
+                content = doc.content,
+                updatedAtEpochMillis = System.currentTimeMillis()
+            )
             storage.saveRecoverySnapshot(snapshot)
         }
     }
@@ -1411,6 +1482,7 @@ class MainActivity : AppCompatActivity() {
         val doc = activeDocument ?: return
         if (!doc.isDirty) return
         recoveryDebounceJob?.cancel()
+        syncActiveDocumentContentFromEditor(doc)
         val snapshot = RecoverySnapshot(
             key = doc.recoveryKey,
             targetUriString = doc.uriString,
@@ -1425,6 +1497,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveActiveDocument(forceSaveAs: Boolean, returnToWorkspaceAfter: Boolean) {
         val doc = activeDocument ?: return
+        syncActiveDocumentContentFromEditor(doc)
         val targetUri = doc.uriString
         if (forceSaveAs || targetUri == null || doc.isReadOnly) {
             launchCreateDocumentWithDurableDraft(
@@ -1498,9 +1571,7 @@ class MainActivity : AppCompatActivity() {
     private fun flushActiveAnchorAsync() {
         val doc = activeDocument ?: return
         val uriString = doc.uriString ?: return
-        if (currentMode == DocumentMode.READ) {
-            readerView.captureScrollAnchor()?.let { doc.lastAnchor = it }
-        }
+        captureCurrentDocumentAnchor()?.let { doc.lastAnchor = it }
         val anchor = doc.lastAnchor
         (application as? LinumApplication)?.appIoScope?.launch {
             storage.updateRecentAnchor(uriString, anchor)
@@ -1513,11 +1584,14 @@ class MainActivity : AppCompatActivity() {
         activeTocSheet?.dismiss()
         activeTocSheet = null
         clearPendingSearchRestore()
+        pendingRestoreEditorSelStart = -1
+        pendingRestoreEditorSelEnd = -1
         clearSearchState(closeBar = true)
         recoveryDebounceJob?.cancel()
         statusUpdateJob?.cancel()
         readerRenderJob?.cancel()
         readerView.submitBlocks(emptyList())
+        editorView.clearDocument()
         val closingSession = activeDocument?.session
         activeDocument = null
         closeSessionAsync(closingSession)
@@ -1562,6 +1636,8 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_SEARCH_QUERY: String = "linum.search_query"
         private const val KEY_SEARCH_CASE_SENSITIVE: String = "linum.search_case_sensitive"
         private const val KEY_SEARCH_ACTIVE_INDEX: String = "linum.search_active_index"
+        private const val KEY_EDITOR_SEL_START: String = "linum.editor_sel_start"
+        private const val KEY_EDITOR_SEL_END: String = "linum.editor_sel_end"
         private const val KEY_ACTIVE_DOC_URI: String = "linum.active_doc_uri"
         private const val KEY_ACTIVE_DOC_NAME: String = "linum.active_doc_name"
         private const val KEY_ACTIVE_DOC_RECOVERY_KEY: String = "linum.active_doc_recovery_key"

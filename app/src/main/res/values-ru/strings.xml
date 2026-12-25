@@ -10,7 +10,6 @@
   <string name="doc_code_copied">Код скопирован в буфер обмена.</string>
   <string name="doc_code_copy_failed">Блок кода слишком велик для копирования в буфер обмена.</string>
   <string name="doc_task_readonly">Документ открыт только для чтения – сохраните копию для изменения задач.</string>
-  <string name="doc_editor_hint">Начните писать в Markdown…</string>
   <string name="doc_title_unsaved">%1$s •</string>
   <string name="doc_saved_toast">Сохранено: %1$s</string>
   <string name="doc_save_failed">Не удалось сохранить документ: %1$s</string>
@@ -35,6 +34,7 @@
   <string name="doc_switch_to_read_cd">Переключить в режим чтения</string>
   <string name="doc_render_fallback_warning">Документ слишком большой или сложный для форматирования – показан обычный текст.</string>
   <string name="engine_status_template">Ядро Rust v%1$s  |  строк: %2$d  |  блоков: %3$d</string>
+  <string name="engine_status_editor_template">Ядро Rust v%1$s  |  строк: %2$d  |  симв.: %3$d</string>
   <string name="engine_status_fallback">Резервный текстовый режим  |  строк: %1$d</string>
   <string name="engine_status_readonly_suffix">  |  Только чтение</string>
   <string name="engine_load_error">Нативное ядро Rust недоступно для ABI этого устройства.</string>
