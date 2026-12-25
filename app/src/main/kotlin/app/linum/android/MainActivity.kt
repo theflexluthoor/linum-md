@@ -3,11 +3,14 @@ package app.linum.android
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.Menu
 import android.view.ViewGroup
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -15,6 +18,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.appcompat.widget.PopupMenu
+import androidx.core.content.ContextCompat
+import androidx.core.view.MenuItemCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -26,6 +32,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.linum.android.databinding.ActivityMainBinding
+import app.linum.core.designsystem.R as DesignR
 import app.linum.core.model.AppPreferences
 import app.linum.core.model.ColumnWidthPreference
 import app.linum.core.model.DocumentMode
@@ -53,7 +60,10 @@ import app.linum.feature.editor.EditorFormatBarCallbacks
 import app.linum.feature.editor.EditorFormatBarView
 import app.linum.feature.editor.EditorHostView
 import app.linum.feature.editor.MarkdownFormatAction
+import app.linum.feature.reader.MarkdownPdfExporter
+import app.linum.feature.reader.MarkdownPdfLayoutMath
 import app.linum.feature.reader.MarkdownTaskToggle
+import app.linum.feature.reader.PdfExportOptions
 import app.linum.feature.reader.ReaderCallbacks
 import app.linum.feature.reader.ReaderHostView
 import app.linum.feature.reader.ReaderSearchBarCallbacks
@@ -70,14 +80,20 @@ import app.linum.feature.workspace.FolderBreadcrumb
 import app.linum.feature.workspace.WorkspaceCallbacks
 import app.linum.feature.workspace.WorkspaceController
 import app.linum.feature.workspace.WorkspaceHostView
+import com.google.android.material.R as MaterialR
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
+import java.io.BufferedOutputStream
+import java.io.File
 import java.io.FileNotFoundException
+import java.io.FileOutputStream
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -122,8 +138,12 @@ class MainActivity : AppCompatActivity() {
     private var searchJob: Job? = null
     private var openDocumentJob: Job? = null
     private var saveJob: Job? = null
+    private var pdfPrepareJob: Job? = null
+    private var pdfExportJob: Job? = null
+    private var isPdfExportInFlight: Boolean = false
     private var activeDialog: AlertDialog? = null
     private var activeTocSheet: BottomSheetDialog? = null
+    private var activePopupMenu: PopupMenu? = null
 
     private var searchMatches: List<SearchMatch> = emptyList()
     private var activeSearchMatchIndex: Int = -1
@@ -139,6 +159,7 @@ class MainActivity : AppCompatActivity() {
     // Persisted in savedInstanceState so process death during system CreateDocument never writes 0 bytes.
     private var pendingCreateRecoveryKey: String? = null
     private var pendingSaveAsAfterAction: Boolean = false
+    private var pendingPdfSourceCacheName: String? = null
 
     private data class ActiveDocumentState(
         val uriString: String?,
@@ -234,6 +255,22 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    private val exportPdfLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.CreateDocument(SafDocumentStorage.PDF_MIME_TYPE)
+        ) { uri ->
+            val sourceCacheName = pendingPdfSourceCacheName
+            pendingPdfSourceCacheName = null
+            if (uri == null) {
+                isPdfExportInFlight = false
+                if (sourceCacheName != null) {
+                    deletePdfStagedFileAsync(sourceCacheName)
+                }
+                return@registerForActivityResult
+            }
+            exportDocumentToPdfUri(uri = uri, sourceCacheName = sourceCacheName)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -290,6 +327,7 @@ class MainActivity : AppCompatActivity() {
         pendingRestoreEditorSelEnd = savedInstanceState?.getInt(KEY_EDITOR_SEL_END, -1) ?: -1
         pendingCreateRecoveryKey = savedInstanceState?.getString(KEY_PENDING_CREATE_KEY)
         pendingSaveAsAfterAction = savedInstanceState?.getBoolean(KEY_PENDING_SAVE_AS_AFTER, false) ?: false
+        pendingPdfSourceCacheName = savedInstanceState?.getString(KEY_PENDING_PDF_SOURCE_CACHE)
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -490,6 +528,7 @@ class MainActivity : AppCompatActivity() {
         outState.putInt(KEY_SEARCH_ACTIVE_INDEX, activeSearchMatchIndex)
         pendingCreateRecoveryKey?.let { outState.putString(KEY_PENDING_CREATE_KEY, it) }
         outState.putBoolean(KEY_PENDING_SAVE_AS_AFTER, pendingSaveAsAfterAction)
+        pendingPdfSourceCacheName?.let { outState.putString(KEY_PENDING_PDF_SOURCE_CACHE, it) }
 
         activeDocument?.let { doc ->
             captureCurrentDocumentAnchor()?.let { doc.lastAnchor = it }
@@ -520,6 +559,8 @@ class MainActivity : AppCompatActivity() {
         activeDialog = null
         activeTocSheet?.dismiss()
         activeTocSheet = null
+        activePopupMenu?.dismiss()
+        activePopupMenu = null
         prefsLoadJob?.cancel()
         aboutMetadataJob?.cancel()
         recoveryDebounceJob?.cancel()
@@ -527,6 +568,8 @@ class MainActivity : AppCompatActivity() {
         readerRenderJob?.cancel()
         searchJob?.cancel()
         openDocumentJob?.cancel()
+        pdfPrepareJob?.cancel()
+        pdfExportJob?.cancel()
         surfaceCrossFade.cancel()
         editorView.dispose()
         val closingSession = activeDocument?.session
@@ -1262,6 +1305,11 @@ class MainActivity : AppCompatActivity() {
             showTableOfContentsSheet()
         }
 
+        binding.docMoreButton.setOnClickListener { button ->
+            button.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            showDocumentOverflowMenu()
+        }
+
         binding.saveButton.setOnClickListener { button ->
             button.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             saveActiveDocument(forceSaveAs = false, returnToWorkspaceAfter = false)
@@ -1581,6 +1629,12 @@ class MainActivity : AppCompatActivity() {
         isSettingsOpen = false
         activeTocSheet?.dismiss()
         activeTocSheet = null
+        activePopupMenu?.dismiss()
+        activePopupMenu = null
+        pdfPrepareJob?.cancel()
+        if (pdfExportJob?.isActive != true) {
+            isPdfExportInFlight = false
+        }
         clearSearchState(closeBar = true)
         recoveryDebounceJob?.cancel()
         statusUpdateJob?.cancel()
@@ -1620,14 +1674,14 @@ class MainActivity : AppCompatActivity() {
         binding.settingsButton.isVisible = showWorkspace
         binding.searchButton.isVisible = showReadTools
         binding.tocButton.isVisible = showReadTools
-        binding.saveButton.isVisible =
-            hasDoc && (currentMode == DocumentMode.EDIT || doc.isDirty || doc.uriString == null)
+        binding.saveButton.isVisible = hasDoc && currentMode == DocumentMode.EDIT
+        binding.docMoreButton.isVisible = hasDoc
         binding.modeToggleButton.isVisible = hasDoc
         when {
             showSettings -> binding.titleText.setText(SettingsR.string.settings_title)
             showWorkspace -> binding.titleText.setText(R.string.app_name)
         }
-        // Align "Linum MD" with the 20 dp page margin (4 dp topBar padding + 16 dp marginStart)
+        // Align "Linum MD" with the 20 dp page margin (2 dp topBar padding + 18 dp marginStart)
         // when the back arrow is hidden; keep a compact 4 dp gap after the back arrow otherwise.
         val targetStartMarginPx = if (showBackArrow) {
             (TITLE_MARGIN_WITH_BACK_DP * resources.displayMetrics.density + 0.5f).toInt()
@@ -1650,8 +1704,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             doc.displayName
         }
-        val showSave = currentMode == DocumentMode.EDIT || doc.isDirty || doc.uriString == null
-        binding.saveButton.isVisible = showSave
+        binding.saveButton.isVisible = currentMode == DocumentMode.EDIT
         binding.saveButton.alpha = if (doc.isDirty || doc.uriString == null) 1.0f else 0.55f
     }
 
@@ -1660,7 +1713,8 @@ class MainActivity : AppCompatActivity() {
         val isRead = currentMode == DocumentMode.READ
         binding.searchButton.isVisible = isRead
         binding.tocButton.isVisible = isRead
-        binding.saveButton.isVisible = !isRead || doc.isDirty || doc.uriString == null
+        binding.saveButton.isVisible = !isRead
+        binding.docMoreButton.isVisible = true
         binding.modeToggleButton.setText(if (isRead) R.string.mode_read else R.string.mode_edit)
         // Preserve visible button label in accessible name (WCAG 2.5.3) while customizing action hint.
         binding.modeToggleButton.contentDescription = null
@@ -2074,6 +2128,247 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showDocumentOverflowMenu() {
+        val doc = activeDocument ?: return
+        activePopupMenu?.dismiss()
+        val popup = PopupMenu(this, binding.docMoreButton)
+        val menu = popup.menu
+        val iconTint = resolveThemeColorStateList(MaterialR.attr.colorOnSurface, DesignR.color.linum_on_surface)
+
+        if (currentMode == DocumentMode.READ && (doc.isDirty || doc.uriString == null)) {
+            menu.add(Menu.NONE, MENU_ID_SAVE, 0, R.string.doc_action_save).apply {
+                setIcon(DesignR.drawable.ic_linum_save)
+                MenuItemCompat.setIconTintList(this, iconTint)
+            }
+        }
+        menu.add(Menu.NONE, MENU_ID_SAVE_AS, 1, R.string.doc_action_save_as).apply {
+            setIcon(DesignR.drawable.ic_linum_save)
+            MenuItemCompat.setIconTintList(this, iconTint)
+        }
+        menu.add(Menu.NONE, MENU_ID_EXPORT_PDF, 2, R.string.doc_action_export_pdf).apply {
+            setIcon(DesignR.drawable.ic_linum_pdf)
+            MenuItemCompat.setIconTintList(this, iconTint)
+            isEnabled = !isPdfExportInFlight && pdfExportJob?.isActive != true
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            popup.setForceShowIcon(true)
+        }
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                MENU_ID_SAVE -> {
+                    saveActiveDocument(forceSaveAs = false, returnToWorkspaceAfter = false)
+                    true
+                }
+
+                MENU_ID_SAVE_AS -> {
+                    saveActiveDocument(forceSaveAs = true, returnToWorkspaceAfter = false)
+                    true
+                }
+
+                MENU_ID_EXPORT_PDF -> {
+                    requestPdfExport()
+                    true
+                }
+
+                else -> false
+            }
+        }
+        popup.setOnDismissListener {
+            if (activePopupMenu === popup) activePopupMenu = null
+        }
+        activePopupMenu = popup
+        popup.show()
+    }
+
+    private fun resolveThemeColorStateList(attrRes: Int, fallbackColorRes: Int): ColorStateList {
+        val tv = TypedValue()
+        val color = if (theme.resolveAttribute(attrRes, tv, true) && tv.type != TypedValue.TYPE_NULL) {
+            if (tv.resourceId != 0) ContextCompat.getColor(this, tv.resourceId) else tv.data
+        } else {
+            ContextCompat.getColor(this, fallbackColorRes)
+        }
+        return ColorStateList.valueOf(color)
+    }
+
+    private fun requestPdfExport() {
+        val doc = activeDocument ?: return
+        if (isPdfExportInFlight || pdfPrepareJob?.isActive == true || pdfExportJob?.isActive == true) return
+        isPdfExportInFlight = true
+        syncActiveDocumentContentFromEditor(doc)
+        val contentSnapshot = doc.content
+        val suggestedName = MarkdownPdfLayoutMath.suggestPdfFileName(doc.displayName)
+        val stageName = "source_${UUID.randomUUID().toString().replace("-", "")}.md"
+        pendingPdfSourceCacheName = stageName
+
+        pdfPrepareJob = lifecycleScope.launch {
+            val savedStage = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stageDir = File(filesDir, PDF_EXPORT_STAGE_DIR).apply { mkdirs() }
+                    pruneStalePdfFiles(stageDir)
+                    File(stageDir, stageName).writeText(contentSnapshot, Charsets.UTF_8)
+                    true
+                }.getOrDefault(false)
+            }
+            if (activeDocument !== doc || isFinishing || isDestroyed) {
+                if (pendingPdfSourceCacheName == stageName) pendingPdfSourceCacheName = null
+                deletePdfStagedFileAsync(stageName)
+                isPdfExportInFlight = false
+                return@launch
+            }
+            if (!savedStage && pendingPdfSourceCacheName == stageName) {
+                pendingPdfSourceCacheName = null
+            }
+            try {
+                exportPdfLauncher.launch(suggestedName)
+            } catch (_: ActivityNotFoundException) {
+                if (pendingPdfSourceCacheName == stageName) pendingPdfSourceCacheName = null
+                deletePdfStagedFileAsync(stageName)
+                isPdfExportInFlight = false
+                showSnackbar(getString(R.string.doc_no_picker_app))
+            }
+        }
+    }
+
+    private fun exportDocumentToPdfUri(uri: Uri, sourceCacheName: String?) {
+        if (pdfExportJob?.isActive == true) {
+            if (sourceCacheName != null) deletePdfStagedFileAsync(sourceCacheName)
+            return
+        }
+        isPdfExportInFlight = true
+        val initialDoc = activeDocument
+        if (initialDoc != null) {
+            syncActiveDocumentContentFromEditor(initialDoc)
+        }
+        val initialReusableBlocks = if (initialDoc != null &&
+            currentMode == DocumentMode.READ &&
+            initialDoc.editRevision == initialDoc.lastRenderedReaderRevision
+        ) {
+            readerView.currentBlocksSnapshot().takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        val initialContentSnapshot = initialDoc?.content
+        val uriString = uri.toString()
+
+        pdfExportJob = lifecycleScope.launch {
+            val stageDir = File(filesDir, PDF_EXPORT_STAGE_DIR)
+            val cacheExportDir = File(cacheDir, PDF_EXPORT_CACHE_DIR)
+            val sourceStageFile = sourceCacheName?.let { File(stageDir, it) }
+            val tempPdfFile = File(cacheExportDir, "export_${UUID.randomUUID().toString().replace("-", "")}.pdf")
+            try {
+                // Ensure persisted ReaderTypeface finished loading before rendering PDF typography.
+                prefsLoadJob?.join()
+                val selectedTypeface = currentPreferences.readerTypeface
+
+                var fallbackContent = initialContentSnapshot
+                if (fallbackContent == null && (sourceStageFile == null || !sourceStageFile.isFile)) {
+                    openDocumentJob?.join()
+                    activeDocument?.let { restored ->
+                        syncActiveDocumentContentFromEditor(restored)
+                        fallbackContent = restored.content
+                    }
+                }
+
+                val targetName = storage.resolveDocumentDisplayNameAsync(uri, defaultName = DEFAULT_PDF_DISPLAY_NAME)
+                val renderResult = withContext(Dispatchers.Default) {
+                    val stagedText = if (sourceStageFile != null && sourceStageFile.isFile) {
+                        runCatching { sourceStageFile.readText(Charsets.UTF_8) }.getOrNull()
+                    } else {
+                        null
+                    }
+                    val contentToExport = stagedText ?: fallbackContent
+                        ?: throw IllegalStateException("No document content available for PDF export")
+
+                    val blocks = if (initialReusableBlocks != null &&
+                        (stagedText == null || stagedText == initialContentSnapshot)
+                    ) {
+                        initialReusableBlocks
+                    } else {
+                        parseBlocksForPdfExport(contentToExport)
+                    }
+
+                    cacheExportDir.mkdirs()
+                    pruneStalePdfFiles(cacheExportDir)
+                    val options = PdfExportOptions(
+                        typeface = selectedTypeface,
+                        tableTruncatedNotice = { shown, total ->
+                            getString(R.string.doc_pdf_table_truncated, shown, total)
+                        }
+                    )
+                    BufferedOutputStream(FileOutputStream(tempPdfFile), 64 * 1024).use { out ->
+                        MarkdownPdfExporter.exportToStream(
+                            blocks = blocks,
+                            outputStream = out,
+                            options = options,
+                            isCancelled = { !coroutineContext.isActive }
+                        )
+                    }
+                }
+
+                val writeResult = storage.writeSafFile(uriString, tempPdfFile)
+                writeResult.fold(
+                    onSuccess = {
+                        val message = if (renderResult.truncatedAtPageLimit) {
+                            getString(R.string.doc_pdf_exported_truncated, targetName, renderResult.pageCount)
+                        } else {
+                            resources.getQuantityString(
+                                R.plurals.doc_pdf_exported,
+                                renderResult.pageCount,
+                                targetName,
+                                renderResult.pageCount
+                            )
+                        }
+                        showSnackbar(message)
+                    },
+                    onFailure = { err ->
+                        showSnackbar(getString(R.string.doc_pdf_export_failed, localizeError(err)))
+                    }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Exception) {
+                showSnackbar(getString(R.string.doc_pdf_export_failed, localizeError(err)))
+            } finally {
+                isPdfExportInFlight = false
+                val cleanupScope = (application as? LinumApplication)?.appIoScope
+                if (cleanupScope != null) {
+                    cleanupScope.launch {
+                        tempPdfFile.delete()
+                        sourceStageFile?.delete()
+                    }
+                } else {
+                    tempPdfFile.delete()
+                    sourceStageFile?.delete()
+                }
+            }
+        }
+    }
+
+    private fun deletePdfStagedFileAsync(stageName: String) {
+        val target = File(File(filesDir, PDF_EXPORT_STAGE_DIR), stageName)
+        val scope = (application as? LinumApplication)?.appIoScope ?: lifecycleScope
+        scope.launch(Dispatchers.IO) { target.delete() }
+    }
+
+    private fun parseBlocksForPdfExport(contentSnapshot: String): List<RenderBlock> = try {
+        LinumNativeBridge.parseMarkdownBlocks(contentSnapshot)
+    } catch (_: UnsatisfiedLinkError) {
+        buildPlainTextFallback(contentSnapshot, footer = "", usedFallback = false).blocks
+    } catch (_: IllegalStateException) {
+        buildPlainTextFallback(contentSnapshot, footer = "", usedFallback = false).blocks
+    } catch (_: IllegalArgumentException) {
+        buildPlainTextFallback(contentSnapshot, footer = "", usedFallback = false).blocks
+    }
+
+    private fun pruneStalePdfFiles(dir: File) {
+        val cutoff = System.currentTimeMillis() - PDF_CACHE_TTL_MS
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && file.lastModified() < cutoff) {
+                file.delete()
+            }
+        }
+    }
+
     private fun saveActiveDocument(forceSaveAs: Boolean, returnToWorkspaceAfter: Boolean) {
         val doc = activeDocument ?: return
         syncActiveDocumentContentFromEditor(doc)
@@ -2164,6 +2459,12 @@ class MainActivity : AppCompatActivity() {
         hideKeyboard()
         activeTocSheet?.dismiss()
         activeTocSheet = null
+        activePopupMenu?.dismiss()
+        activePopupMenu = null
+        pdfPrepareJob?.cancel()
+        if (pdfExportJob?.isActive != true) {
+            isPdfExportInFlight = false
+        }
         clearPendingSearchRestore()
         pendingRestoreEditorSelStart = -1
         pendingRestoreEditorSelEnd = -1
@@ -2237,6 +2538,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_ACTIVE_DOC_ANCHOR_FRAC: String = "linum.active_doc_anchor_frac"
         private const val KEY_PENDING_CREATE_KEY: String = "linum.pending_create_key"
         private const val KEY_PENDING_SAVE_AS_AFTER: String = "linum.pending_save_as_after"
+        private const val KEY_PENDING_PDF_SOURCE_CACHE: String = "linum.pending_pdf_source_cache"
         private const val KEY_ACTIVE_FOLDER_URI: String = "linum.active_folder_uri"
         private const val KEY_ACTIVE_FOLDER_NAME: String = "linum.active_folder_name"
         private const val KEY_ACTIVE_FOLDER_CRUMB_IDS: String = "linum.active_folder_crumb_ids"
@@ -2245,7 +2547,14 @@ class MainActivity : AppCompatActivity() {
         private const val RECOVERY_DEBOUNCE_MS: Long = 600L
         private const val STATUS_DEBOUNCE_MS: Long = 200L
         private const val SEARCH_DEBOUNCE_MS: Long = 120L
-        private const val TITLE_MARGIN_WORKSPACE_DP: Float = 16f
+        private const val PDF_EXPORT_STAGE_DIR: String = "pdf_export"
+        private const val PDF_EXPORT_CACHE_DIR: String = "pdf_export"
+        private const val DEFAULT_PDF_DISPLAY_NAME: String = "Untitled.pdf"
+        private const val PDF_CACHE_TTL_MS: Long = 60L * 60L * 1000L
+        private const val MENU_ID_SAVE: Int = 1
+        private const val MENU_ID_SAVE_AS: Int = 2
+        private const val MENU_ID_EXPORT_PDF: Int = 3
+        private const val TITLE_MARGIN_WORKSPACE_DP: Float = 18f
         private const val TITLE_MARGIN_WITH_BACK_DP: Float = 4f
 
         private val OPEN_DOCUMENT_MIME_TYPES: Array<String> = arrayOf(

@@ -7,7 +7,19 @@
   <string name="settings_open_cd">Settings</string>
   <string name="doc_search_cd">Find in document</string>
   <string name="doc_toc_cd">Table of contents</string>
+  <string name="doc_more_actions_cd">More document actions</string>
+  <string name="doc_action_save">Save</string>
+  <string name="doc_action_save_as">Save As…</string>
+  <string name="doc_action_export_pdf">Export to PDF</string>
   <string name="doc_save_cd">Save document (hold for Save As)</string>
+  <string name="doc_no_picker_app">No file picker app available on this device.</string>
+  <plurals name="doc_pdf_exported">
+    <item quantity="one">Exported PDF: %1$s (%2$d page)</item>
+    <item quantity="other">Exported PDF: %1$s (%2$d pages)</item>
+  </plurals>
+  <string name="doc_pdf_exported_truncated">Exported first %2$d pages to PDF: %1$s</string>
+  <string name="doc_pdf_export_failed">Could not export PDF: %1$s</string>
+  <string name="doc_pdf_table_truncated">Showing first %1$d of %2$d rows.</string>
   <string name="doc_code_copied">Code copied to clipboard.</string>
   <string name="doc_code_copy_failed">Code block is too large to copy to clipboard.</string>
   <string name="doc_task_readonly">Document is read-only – save a copy to edit checkboxes.</string>

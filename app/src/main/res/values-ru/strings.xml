@@ -7,7 +7,21 @@
   <string name="settings_open_cd">Настройки</string>
   <string name="doc_search_cd">Поиск по документу</string>
   <string name="doc_toc_cd">Оглавление</string>
+  <string name="doc_more_actions_cd">Ещё действия с документом</string>
+  <string name="doc_action_save">Сохранить</string>
+  <string name="doc_action_save_as">Сохранить как…</string>
+  <string name="doc_action_export_pdf">Экспорт в PDF</string>
   <string name="doc_save_cd">Сохранить документ (удержание – Сохранить как)</string>
+  <string name="doc_no_picker_app">На устройстве нет системного менеджера файлов.</string>
+  <plurals name="doc_pdf_exported">
+    <item quantity="one">Экспортировано в PDF: %1$s (%2$d стр.)</item>
+    <item quantity="few">Экспортировано в PDF: %1$s (%2$d стр.)</item>
+    <item quantity="many">Экспортировано в PDF: %1$s (%2$d стр.)</item>
+    <item quantity="other">Экспортировано в PDF: %1$s (%2$d стр.)</item>
+  </plurals>
+  <string name="doc_pdf_exported_truncated">В PDF экспортированы первые %2$d стр.: %1$s</string>
+  <string name="doc_pdf_export_failed">Не удалось экспортировать в PDF: %1$s</string>
+  <string name="doc_pdf_table_truncated">Показаны первые %1$d из %2$d строк.</string>
   <string name="doc_code_copied">Код скопирован в буфер обмена.</string>
   <string name="doc_code_copy_failed">Блок кода слишком велик для копирования в буфер обмена.</string>
   <string name="doc_task_readonly">Документ открыт только для чтения – сохраните копию для изменения задач.</string>

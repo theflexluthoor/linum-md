@@ -15,7 +15,7 @@
     android:gravity="center_vertical"
     android:minHeight="60dp"
     android:orientation="horizontal"
-    android:paddingHorizontal="4dp"
+    android:paddingHorizontal="2dp"
     android:paddingVertical="6dp">
 
     <ImageButton
@@ -34,7 +34,7 @@
       android:layout_width="0dp"
       android:layout_height="wrap_content"
       android:layout_marginEnd="4dp"
-      android:layout_marginStart="16dp"
+      android:layout_marginStart="18dp"
       android:layout_weight="1"
       android:ellipsize="end"
       android:maxLines="1"
@@ -78,7 +78,6 @@
       android:id="@+id/saveButton"
       android:layout_width="48dp"
       android:layout_height="48dp"
-      android:layout_marginEnd="2dp"
       android:background="?attr/selectableItemBackgroundBorderless"
       android:contentDescription="@string/doc_save_cd"
       android:scaleType="center"
@@ -86,14 +85,26 @@
       android:visibility="gone"
       app:tint="?attr/colorPrimary" />
 
+    <ImageButton
+      android:id="@+id/docMoreButton"
+      android:layout_width="48dp"
+      android:layout_height="48dp"
+      android:background="?attr/selectableItemBackgroundBorderless"
+      android:contentDescription="@string/doc_more_actions_cd"
+      android:scaleType="center"
+      android:src="@drawable/ic_linum_more"
+      android:visibility="gone"
+      app:tint="?attr/colorOnSurface" />
+
     <com.google.android.material.button.MaterialButton
       android:id="@+id/modeToggleButton"
       style="@style/Widget.Material3.Button.TonalButton"
       android:layout_width="wrap_content"
       android:layout_height="wrap_content"
+      android:layout_marginEnd="2dp"
       android:minWidth="0dp"
       android:minHeight="48dp"
-      android:paddingHorizontal="12dp"
+      android:paddingHorizontal="10dp"
       android:text="@string/mode_read"
       android:visibility="gone"
       app:cornerRadius="@dimen/linum_pill_radius" />
