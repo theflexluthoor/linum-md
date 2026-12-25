@@ -14,14 +14,31 @@ import app.linum.core.model.InlineSpan
 import app.linum.core.model.InlineStyle
 
 /**
- * Converts plain UTF-16 text + [InlineSpan] slices into a bounds-checked [CharSequence] ready
- * for `StaticLayout`.
+ * Converts plain UTF-16 text + [InlineSpan] slices (and optional active search match ranges)
+ * into a bounds-checked [CharSequence] ready for `StaticLayout`.
  */
 internal object ReaderSpanBuilder {
     private const val INLINE_CODE_SIZE_MULT: Float = 0.90f
 
-    fun build(text: String, spans: List<InlineSpan>, palette: ReaderThemePalette): CharSequence {
-        if (spans.isEmpty() || text.isEmpty()) return text
+    fun build(
+        text: String,
+        spans: List<InlineSpan>,
+        palette: ReaderThemePalette,
+        searchHighlight: ReaderSearchHighlight = ReaderSearchHighlight.EMPTY,
+        isActiveMatchBlock: Boolean = false
+    ): CharSequence {
+        if (text.isEmpty()) return text
+        val searchRanges = if (searchHighlight.isActive) {
+            ReaderSearchNavigator.findHighlightRangesInText(
+                text = text,
+                query = searchHighlight.query,
+                caseSensitive = searchHighlight.caseSensitive
+            )
+        } else {
+            emptyList()
+        }
+        if (spans.isEmpty() && searchRanges.isEmpty()) return text
+
         val builder = SpannableStringBuilder(text)
         val len = text.length
 
@@ -79,6 +96,31 @@ internal object ReaderSpanBuilder {
                 }
             }
         }
+
+        if (searchRanges.isNotEmpty()) {
+            val activeOrd = if (isActiveMatchBlock) searchHighlight.activeOccurrenceInBlock else -1
+            val highlightAllActive = isActiveMatchBlock && activeOrd !in searchRanges.indices
+            for (idx in searchRanges.indices) {
+                val range = searchRanges[idx]
+                val start = range.first.coerceIn(0, len)
+                val end = (range.last + 1).coerceIn(start, len)
+                if (start < end) {
+                    val isActiveSpan = highlightAllActive || (isActiveMatchBlock && idx == activeOrd)
+                    val bgColor = if (isActiveSpan) palette.docSearchHighlightActive else palette.docSearchHighlight
+                    builder.setSpan(BackgroundColorSpan(bgColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    if (isActiveSpan) {
+                        // Guarantee WCAG AA+ contrast for active matches even inside links and blockquotes.
+                        builder.setSpan(
+                            ForegroundColorSpan(palette.docText),
+                            start,
+                            end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                    }
+                }
+            }
+        }
+
         return builder
     }
 }

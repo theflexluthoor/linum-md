@@ -71,7 +71,7 @@ object ReaderTypography {
 
         is RenderBlock.BlockQuote -> 5f to 8f
 
-        is RenderBlock.ListItem -> 3f to 5f
+        is RenderBlock.ListItem -> if (block.checked != null) 10f to 10f else 3f to 5f
 
         is RenderBlock.CodeBlock -> CODE_TOP_SPACING_DP to CODE_BOTTOM_SPACING_DP
 

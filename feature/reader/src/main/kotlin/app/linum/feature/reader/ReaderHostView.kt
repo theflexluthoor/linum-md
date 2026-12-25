@@ -1,6 +1,8 @@
 package app.linum.feature.reader
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
@@ -24,6 +26,7 @@ import app.linum.core.designsystem.LinumTokens
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.RenderBlockNavigation
 import app.linum.core.model.ScrollAnchor
+import app.linum.core.model.TocEntry
 import app.linum.core.model.ZoomState
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -36,6 +39,9 @@ interface ReaderCallbacks {
     fun onEmailLinkClicked(mailtoUrl: String)
     fun onLinkBlocked(rawTarget: String)
     fun onZoomChanged(zoom: ZoomState) {}
+    fun onTaskToggled(blockIndex: Int, item: RenderBlock.ListItem, newChecked: Boolean) {}
+    fun onCodeBlockCopied(code: String) {}
+    fun onCodeBlockCopyFailed() {}
 }
 
 /**
@@ -51,7 +57,12 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
     private val context: Context = container.context
     private val palette = ReaderThemePalette.fromContext(context)
     private val layoutManager = LinearLayoutManager(context)
-    private val adapter = ReaderBlockAdapter(palette, ::handleLinkTapped)
+    private val adapter = ReaderBlockAdapter(
+        palette = palette,
+        onLinkTapped = ::handleLinkTapped,
+        onTaskToggled = ::handleTaskToggled,
+        onCopyCode = ::handleCopyCode
+    )
     private val pinchStateMachine = ReaderPinchStateMachine()
     private val accessibilityManager: AccessibilityManager? =
         context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
@@ -131,7 +142,7 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
         addView(zoomBadgeHitTarget)
     }
 
-    private var currentBlocks: List<RenderBlock> = emptyList()
+    private val currentBlocks: ArrayList<RenderBlock> = ArrayList()
     private var pendingAnchorRestore: FocalAnchor? = null
     private var pendingPreDrawListener: ViewTreeObserver.OnPreDrawListener? = null
     private var pendingLayoutChangeListener: View.OnLayoutChangeListener? = null
@@ -155,11 +166,12 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
     /**
      * Synchronously commits a newly parsed [RenderBlock] list and optionally restores an exact [ScrollAnchor].
      */
-    fun submitBlocks(blocks: List<RenderBlock>, restoreAnchor: ScrollAnchor? = null) {
+    fun submitBlocks(blocks: List<RenderBlock>, restoreAnchor: ScrollAnchor? = null, isReadOnly: Boolean = false) {
         cancelActivePinchPreview()
         cancelPendingScroll()
-        currentBlocks = blocks
-        adapter.submitBlocks(blocks)
+        currentBlocks.clear()
+        currentBlocks.addAll(blocks)
+        adapter.submitBlocks(blocks, readOnly = isReadOnly)
         if (restoreAnchor != null && blocks.isNotEmpty()) {
             scrollToAnchorInternal(
                 anchor = restoreAnchor,
@@ -169,6 +181,77 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
         } else {
             pendingAnchorRestore = null
         }
+    }
+
+    /**
+     * Updates a single rendered block in-place (for instant interactive task checkbox toggles)
+     * without re-parsing or disturbing the current scroll position.
+     */
+    fun updateBlockAt(blockIndex: Int, updatedBlock: RenderBlock) {
+        if (blockIndex !in currentBlocks.indices) return
+        currentBlocks[blockIndex] = updatedBlock
+        adapter.updateBlockAt(blockIndex, updatedBlock)
+    }
+
+    /**
+     * Updates active search match highlights lazily across visible blocks only.
+     */
+    fun setSearchHighlight(highlight: ReaderSearchHighlight) {
+        adapter.updateSearchHighlight(highlight)
+    }
+
+    /**
+     * Extracts the flat Table of Contents (`H1`–`H6`) from the currently loaded blocks.
+     */
+    fun extractToc(): List<TocEntry> = RenderBlockNavigation.extractToc(currentBlocks)
+
+    /**
+     * Resolves a zero-based source [lineIndex] to its owning block index in `O(log n)` time.
+     */
+    fun findBlockIndexForLine(lineIndex: Int): Int =
+        RenderBlockNavigation.findBlockIndexForLine(currentBlocks, lineIndex)
+
+    /**
+     * Returns the rendered [RenderBlock] at [blockIndex], or `null` if out of range.
+     */
+    fun blockAt(blockIndex: Int): RenderBlock? = currentBlocks.getOrNull(blockIndex)
+
+    /**
+     * Scrolls directly to [blockIndex] through the layout-guarded anchor path so Block `0`
+     * never develops a blank top void on short documents.
+     */
+    fun scrollToBlockIndex(blockIndex: Int, preferUpperThird: Boolean = false) {
+        val block = currentBlocks.getOrNull(blockIndex) ?: return
+        val targetY = if (preferUpperThird && recyclerView.height > 0) {
+            recyclerView.paddingTop.toFloat() + recyclerView.height / 4f
+        } else {
+            recyclerView.paddingTop.toFloat()
+        }
+        scrollToAnchorInternal(
+            anchor = ScrollAnchor(lineIndex = block.startLine),
+            focalViewportY = targetY,
+            estimatedScaleRatio = 1.0f,
+            explicitBlockIndex = blockIndex
+        )
+    }
+
+    /**
+     * Scrolls directly to source [lineIndex] positioned in the upper third of the viewport,
+     * scrolling proportionally inside tall multi-line blocks (`CodeBlock`, `Table`, `Paragraph`)
+     * while strictly preventing top voids above Block `0`.
+     */
+    fun scrollToLineInUpperThird(lineIndex: Int) {
+        if (currentBlocks.isEmpty()) return
+        val targetY = if (recyclerView.height > 0) {
+            recyclerView.paddingTop.toFloat() + recyclerView.height / 4f
+        } else {
+            recyclerView.paddingTop.toFloat()
+        }
+        scrollToAnchorInternal(
+            anchor = ScrollAnchor(lineIndex = lineIndex.coerceAtLeast(0)),
+            focalViewportY = targetY,
+            estimatedScaleRatio = 1.0f
+        )
     }
 
     /**
@@ -305,13 +388,19 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
         )
     }
 
-    private fun scrollToAnchorInternal(anchor: ScrollAnchor, focalViewportY: Float?, estimatedScaleRatio: Float) {
+    private fun scrollToAnchorInternal(
+        anchor: ScrollAnchor,
+        focalViewportY: Float?,
+        estimatedScaleRatio: Float,
+        explicitBlockIndex: Int? = null
+    ) {
         cancelPendingScroll()
         if (currentBlocks.isEmpty()) {
             pendingAnchorRestore = null
             return
         }
-        val blockIdx = RenderBlockNavigation.findBlockIndexForLine(currentBlocks, anchor.lineIndex)
+        val blockIdx = explicitBlockIndex?.takeIf { it in currentBlocks.indices }
+            ?: RenderBlockNavigation.findBlockIndexForLine(currentBlocks, anchor.lineIndex)
         if (blockIdx !in currentBlocks.indices) {
             pendingAnchorRestore = null
             return
@@ -532,6 +621,31 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
         zoomBadgeHitTarget.animate().cancel()
     }
 
+    private fun handleTaskToggled(blockIndex: Int, item: RenderBlock.ListItem, newChecked: Boolean) {
+        callbacks.onTaskToggled(blockIndex, item, newChecked)
+    }
+
+    private fun handleCopyCode(code: String): Boolean {
+        if (code.isEmpty() || code.length > MAX_CLIPBOARD_CHARS) {
+            callbacks.onCodeBlockCopyFailed()
+            return false
+        }
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: run {
+                callbacks.onCodeBlockCopyFailed()
+                return false
+            }
+        return try {
+            clipboard.setPrimaryClip(ClipData.newPlainText(CLIP_LABEL_CODE, code))
+            callbacks.onCodeBlockCopied(code)
+            true
+        } catch (_: RuntimeException) {
+            // Guards Binder TransactionTooLargeException and managed-profile SecurityException.
+            callbacks.onCodeBlockCopyFailed()
+            false
+        }
+    }
+
     private fun handleLinkTapped(rawTarget: String) {
         when (val action = SafeLinkPolicy.classify(rawTarget)) {
             is SafeLinkAction.ExternalWeb -> callbacks.onExternalWebLinkClicked(action.url)
@@ -721,5 +835,7 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
         const val DEFAULT_ZOOM_PERCENT: Int = 100
         const val PRE_DRAW_TOLERANCE_PX: Int = 2
         const val MAX_PRE_DRAW_PASSES: Int = 2
+        const val MAX_CLIPBOARD_CHARS: Int = 250_000
+        const val CLIP_LABEL_CODE: String = "Linum MD Code"
     }
 }

@@ -8,4 +8,23 @@
   <string name="reader_zoom_percent">%1$d%%</string>
   <string name="reader_zoom_default_cd">Масштаб: %1$d%%</string>
   <string name="reader_zoom_reset_cd">Масштаб: %1$d%%. Нажмите, чтобы сбросить до 100%%.</string>
+  <string name="reader_check_task_action">Отметить задачу выполненной</string>
+  <string name="reader_uncheck_task_action">Снять отметку выполнения</string>
+  <string name="reader_copy_code_cd">Копировать блок кода</string>
+  <string name="reader_code_copied_cd">Код скопирован</string>
+  <string name="reader_toc_title">Оглавление</string>
+  <string name="reader_toc_count">%1$d</string>
+  <string name="reader_toc_empty">В этом документе нет заголовков.</string>
+  <string name="reader_toc_close_cd">Закрыть оглавление</string>
+  <string name="reader_toc_heading_cd">Заголовок уровня %1$d: %2$s</string>
+  <string name="reader_toc_current_section_state">Текущий раздел</string>
+  <string name="reader_search_hint">Поиск по документу…</string>
+  <string name="reader_search_counter">%1$d / %2$d</string>
+  <string name="reader_search_no_matches">0 / 0</string>
+  <string name="reader_search_case_sensitive_cd">Учитывать регистр</string>
+  <string name="reader_search_case_on">Вкл</string>
+  <string name="reader_search_case_off">Выкл</string>
+  <string name="reader_search_prev_cd">Предыдущее совпадение</string>
+  <string name="reader_search_next_cd">Следующее совпадение</string>
+  <string name="reader_search_close_cd">Закрыть поиск</string>
 </resources>

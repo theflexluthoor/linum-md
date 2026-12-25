@@ -4,10 +4,13 @@ import app.linum.core.model.InlineSpan
 import app.linum.core.model.InlineStyle
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.ScrollAnchor
+import app.linum.core.model.SearchMatch
+import app.linum.core.model.TocEntry
 import app.linum.core.model.ZoomState
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -429,5 +432,169 @@ class ReaderCoreLogicTest {
                 paddingTopPx = 48
             )
         )
+    }
+
+    @Test
+    fun markdownTaskToggleEditsExactUtf16OffsetsAndRejectsInvalidLinesSafely() {
+        val doc = listOf(
+            "# Задачи 🚀",
+            "- [ ] Первая",
+            "  * [X] Вторая",
+            "> > 12) [ ] В цитате",
+            "+ [ ]",
+            "- Обычный пункт",
+            "- [ ]без пробела"
+        ).joinToString("\r\n")
+
+        // Line 1: "- [ ] Первая" -> "- [x] Первая"
+        val e1 = MarkdownTaskToggle.computeToggle(doc, lineIndex = 1, newChecked = true)
+        assertNotNull(e1)
+        assertEquals("x", e1!!.replacement)
+        assertEquals(1, e1.endUtf16 - e1.startUtf16)
+        assertEquals(' ', doc[e1.startUtf16])
+        assertTrue(e1.updatedContent.contains("- [x] Первая\r\n"))
+
+        // Line 2: uppercase "[X]" -> "[ ]"
+        val e2 = MarkdownTaskToggle.computeToggle(doc, lineIndex = 2, newChecked = false)
+        assertNotNull(e2)
+        assertEquals(" ", e2!!.replacement)
+        assertEquals('X', doc[e2.startUtf16])
+        assertTrue(e2.updatedContent.contains("  * [ ] Вторая\r\n"))
+
+        // Line 3: nested blockquote + ordered task marker "> > 12) [ ] В цитате"
+        val e3 = MarkdownTaskToggle.computeToggle(doc, lineIndex = 3, newChecked = true)
+        assertNotNull(e3)
+        assertTrue(e3!!.updatedContent.contains("> > 12) [x] В цитате\r\n"))
+
+        // Line 4: empty task item at EOL "+ [ ]"
+        val e4 = MarkdownTaskToggle.computeToggle(doc, lineIndex = 4, newChecked = true)
+        assertNotNull(e4)
+        assertTrue(e4!!.updatedContent.contains("+ [x]\r\n"))
+
+        // Safety guards: no-op same state, non-task, missing space after ']', invalid line indices.
+        assertNull(MarkdownTaskToggle.computeToggle(doc, lineIndex = 1, newChecked = false))
+        assertNull(MarkdownTaskToggle.computeToggle(doc, lineIndex = 2, newChecked = true))
+        assertNull(MarkdownTaskToggle.computeToggle(doc, lineIndex = 0, newChecked = true))
+        assertNull(MarkdownTaskToggle.computeToggle(doc, lineIndex = 5, newChecked = true))
+        assertNull(MarkdownTaskToggle.computeToggle(doc, lineIndex = 6, newChecked = true))
+        assertNull(MarkdownTaskToggle.computeToggle(doc, lineIndex = -1, newChecked = true))
+        assertNull(MarkdownTaskToggle.computeToggle(doc, lineIndex = 99, newChecked = true))
+        assertNull(MarkdownTaskToggle.computeToggle("- [y] invalid", lineIndex = 0, newChecked = true))
+
+        // Same-line nested lists, quote+list combinations, tabs, 9 vs 10 digits, and indented code rejection.
+        val nested = MarkdownTaskToggle.computeToggle("- - [ ] nested", lineIndex = 0, newChecked = true)
+        assertEquals("- - [x] nested", nested?.updatedContent)
+        val orderedNested = MarkdownTaskToggle.computeToggle("1. - [x] inner", lineIndex = 0, newChecked = false)
+        assertEquals("1. - [ ] inner", orderedNested?.updatedContent)
+        val quotedNested = MarkdownTaskToggle.computeToggle("- > - [ ] deep", lineIndex = 0, newChecked = true)
+        assertEquals("- > - [x] deep", quotedNested?.updatedContent)
+        val tabItem = MarkdownTaskToggle.computeToggle("\t-\t[ ]\ttabbed", lineIndex = 0, newChecked = true)
+        assertEquals("\t-\t[x]\ttabbed", tabItem?.updatedContent)
+        // Round-trip toggle ([ ] -> [x] -> [ ]).
+        val toggledOn = MarkdownTaskToggle.computeToggle("- [ ] item", 0, true)!!
+        val toggledOff = MarkdownTaskToggle.computeToggle(toggledOn.updatedContent, 0, false)!!
+        assertEquals("- [ ] item", toggledOff.updatedContent)
+        // Max 9 digits allowed vs 10 digits rejected per CommonMark.
+        assertNotNull(MarkdownTaskToggle.computeToggle("123456789. [ ] ok", 0, true))
+        assertNull(MarkdownTaskToggle.computeToggle("1234567890. [ ] too many digits", 0, true))
+        // Quote without subsequent list marker and 5-space indented code after marker rejected.
+        assertNull(MarkdownTaskToggle.computeToggle("> [ ] quote only", 0, true))
+        assertNull(MarkdownTaskToggle.computeToggle("- > [ ] quote resets list", 0, true))
+        assertNull(MarkdownTaskToggle.computeToggle("-     [ ] indented code", 0, true))
+    }
+
+    @Test
+    fun readerTocNavigatorLocatesActiveSectionInLogTime() {
+        assertEquals(-1, ReaderTocNavigator.findActiveTocIndex(emptyList(), 0))
+        val single = listOf(TocEntry(headingLevel = 1, blockIndex = 0, startLine = 2, title = "Only"))
+        assertEquals(0, ReaderTocNavigator.findActiveTocIndex(single, -5))
+        assertEquals(0, ReaderTocNavigator.findActiveTocIndex(single, 10))
+        val toc = listOf(
+            TocEntry(headingLevel = 1, blockIndex = 1, startLine = 4, title = "Intro"),
+            TocEntry(headingLevel = 2, blockIndex = 5, startLine = 12, title = "Architecture"),
+            TocEntry(headingLevel = 3, blockIndex = 9, startLine = 25, title = "Details")
+        )
+        assertEquals(0, ReaderTocNavigator.findActiveTocIndex(toc, 0))
+        assertEquals(0, ReaderTocNavigator.findActiveTocIndex(toc, 4))
+        assertEquals(0, ReaderTocNavigator.findActiveTocIndex(toc, 11))
+        assertEquals(1, ReaderTocNavigator.findActiveTocIndex(toc, 12))
+        assertEquals(1, ReaderTocNavigator.findActiveTocIndex(toc, 24))
+        assertEquals(2, ReaderTocNavigator.findActiveTocIndex(toc, 25))
+        assertEquals(2, ReaderTocNavigator.findActiveTocIndex(toc, 500))
+    }
+
+    @Test
+    fun readerSearchNavigatorStepsWrapsHighlightsAndMatchesRustUnicodeFoldingParity() {
+        val matches = listOf(
+            SearchMatch(lineIndex = 2, startUtf16 = 4, endUtf16 = 9),
+            SearchMatch(lineIndex = 10, startUtf16 = 40, endUtf16 = 45),
+            SearchMatch(lineIndex = 12, startUtf16 = 52, endUtf16 = 57),
+            SearchMatch(lineIndex = 20, startUtf16 = 80, endUtf16 = 85)
+        )
+        assertEquals(-1, ReaderSearchNavigator.findInitialMatchIndex(emptyList(), 5))
+        assertEquals(0, ReaderSearchNavigator.findInitialMatchIndex(matches, 0))
+        assertEquals(1, ReaderSearchNavigator.findInitialMatchIndex(matches, 5))
+        assertEquals(1, ReaderSearchNavigator.findInitialMatchIndex(matches, 10))
+        assertEquals(0, ReaderSearchNavigator.findInitialMatchIndex(matches, 30))
+
+        // Closest match preservation and in-block occurrence ordinal.
+        assertEquals(2, ReaderSearchNavigator.findClosestMatchIndex(matches, 50))
+        assertEquals(1, ReaderSearchNavigator.countActiveOccurrenceInBlock(matches, 2, 10, 15))
+        assertEquals(0, ReaderSearchNavigator.countActiveOccurrenceInBlock(matches, 1, 10, 15))
+        assertEquals(-1, ReaderSearchNavigator.countActiveOccurrenceInBlock(matches, 0, 10, 15))
+
+        assertEquals(-1, ReaderSearchNavigator.stepNext(0, 0))
+        assertEquals(0, ReaderSearchNavigator.stepNext(0, 1))
+        assertEquals(0, ReaderSearchNavigator.stepNext(99, 3))
+        assertEquals(1, ReaderSearchNavigator.stepNext(0, 3))
+        assertEquals(0, ReaderSearchNavigator.stepNext(2, 3))
+        assertEquals(-1, ReaderSearchNavigator.stepPrevious(0, 0))
+        assertEquals(0, ReaderSearchNavigator.stepPrevious(0, 1))
+        assertEquals(2, ReaderSearchNavigator.stepPrevious(-5, 3))
+        assertEquals(2, ReaderSearchNavigator.stepPrevious(0, 3))
+        assertEquals(1, ReaderSearchNavigator.stepPrevious(2, 3))
+
+        // Highlight ranges: Cyrillic, Turkish 'İ' parity with Rust linum-core, supplementary Unicode chars.
+        val ranges = ReaderSearchNavigator.findHighlightRangesInText("Лён и лён и ЛЁН", "лён", caseSensitive = false)
+        assertEquals(listOf(0..2, 6..8, 12..14), ranges)
+        val csRanges = ReaderSearchNavigator.findHighlightRangesInText("Лён и лён", "лён", caseSensitive = true)
+        assertEquals(listOf(6..8), csRanges)
+        // Turkish dotted 'İ' (\u0130 -> "i\u0307"): rejects partial "i", matches full "i\u0307".
+        assertTrue(ReaderSearchNavigator.findHighlightRangesInText("İ", "i", caseSensitive = false).isEmpty())
+        assertEquals(
+            listOf(0..0),
+            ReaderSearchNavigator.findHighlightRangesInText("İ", "i\u0307", caseSensitive = false)
+        )
+        // Supplementary Unicode cased pair: Deseret Long I U+10400 <-> U+10428 (2 UTF-16 code units).
+        val deseretUpper = "\uD801\uDC00"
+        val deseretLower = "\uD801\uDC28"
+        assertEquals(
+            listOf(0..1),
+            ReaderSearchNavigator.findHighlightRangesInText(deseretUpper, deseretLower, caseSensitive = false)
+        )
+        val nonOverlap = ReaderSearchNavigator.findHighlightRangesInText("aaaaa", "aa", caseSensitive = true)
+        assertEquals(listOf(0..1, 2..3), nonOverlap)
+        val capped = ReaderSearchNavigator.findHighlightRangesInText(
+            "aaaaaaaaaa",
+            "a",
+            caseSensitive = true,
+            maxMatchesPerBlock = 3
+        )
+        assertEquals(3, capped.size)
+        assertTrue(ReaderSearchNavigator.findHighlightRangesInText("", "a", caseSensitive = false).isEmpty())
+        assertTrue(ReaderSearchNavigator.findHighlightRangesInText("abc", "", caseSensitive = false).isEmpty())
+        assertTrue(ReaderSearchNavigator.findHighlightRangesInText("ab", "abcd", caseSensitive = false).isEmpty())
+        assertTrue(ReaderSearchNavigator.findHighlightRangesInText("aaa", "a", true, maxMatchesPerBlock = 0).isEmpty())
+
+        // Fallback literal search matches CRLF/LF line index, UTF-16 offsets across emoji, case-sensitivity, and cap.
+        val text = "🚀 alpha\r\nBETA alpha\nalpha"
+        val fallback = ReaderSearchNavigator.fallbackLiteralSearch(text, "ALPHA", caseSensitive = false)
+        assertEquals(3, fallback.size)
+        assertEquals(SearchMatch(lineIndex = 0, startUtf16 = 3, endUtf16 = 8), fallback[0])
+        assertEquals(SearchMatch(lineIndex = 1, startUtf16 = 15, endUtf16 = 20), fallback[1])
+        assertEquals(SearchMatch(lineIndex = 2, startUtf16 = 21, endUtf16 = 26), fallback[2])
+        assertTrue(ReaderSearchNavigator.fallbackLiteralSearch(text, "ALPHA", caseSensitive = true).isEmpty())
+        val limited = ReaderSearchNavigator.fallbackLiteralSearch(text, "alpha", caseSensitive = true, maxMatches = 2)
+        assertEquals(2, limited.size)
     }
 }

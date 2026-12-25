@@ -48,6 +48,8 @@ internal class TableBlockView(
 
     private var boundTable: RenderBlock.Table? = null
     private var boundZoom: ZoomState = ZoomState()
+    private var boundSearch: ReaderSearchHighlight = ReaderSearchHighlight.EMPTY
+    private var boundIsActiveSearchMatch: Boolean = false
 
     init {
         topPadPx = palette.dp(ReaderTypography.TABLE_TOP_SPACING_DP)
@@ -67,12 +69,24 @@ internal class TableBlockView(
         )
     }
 
-    fun bind(table: RenderBlock.Table, zoom: ZoomState) {
+    fun bind(
+        table: RenderBlock.Table,
+        zoom: ZoomState,
+        searchHighlight: ReaderSearchHighlight = ReaderSearchHighlight.EMPTY,
+        isActiveMatchBlock: Boolean = false
+    ) {
         val isNewTable = boundTable != table
-        if (!isNewTable && boundZoom == zoom) return
+        val sameSearch = boundSearch.query == searchHighlight.query &&
+            boundSearch.caseSensitive == searchHighlight.caseSensitive &&
+            boundIsActiveSearchMatch == isActiveMatchBlock
+        if (!isNewTable && boundZoom == zoom && sameSearch) {
+            return
+        }
         boundTable = table
         boundZoom = zoom
-        gridView.bind(table, zoom)
+        boundSearch = searchHighlight
+        boundIsActiveSearchMatch = isActiveMatchBlock
+        gridView.bind(table, zoom, searchHighlight, isActiveMatchBlock)
         if (isNewTable) {
             scrollView.scrollTo(0, 0)
         }
@@ -143,6 +157,8 @@ internal class TableBlockView(
 
         private var table: RenderBlock.Table? = null
         private var currentZoomScale: Float = 1.0f
+        private var currentSearch: ReaderSearchHighlight = ReaderSearchHighlight.EMPTY
+        private var currentIsActiveSearchMatch: Boolean = false
         private var renderedRows: Int = 0
         private var hasLinks: Boolean = false
         private var columnWidths: IntArray = IntArray(0)
@@ -156,10 +172,17 @@ internal class TableBlockView(
         private var downY: Float = 0f
         private var trackingTap: Boolean = false
 
-        fun bind(model: RenderBlock.Table, zoom: ZoomState) {
+        fun bind(
+            model: RenderBlock.Table,
+            zoom: ZoomState,
+            searchHighlight: ReaderSearchHighlight,
+            isActiveMatchBlock: Boolean
+        ) {
             trackingTap = false
             table = model
             currentZoomScale = zoom.clampedScale
+            currentSearch = searchHighlight
+            currentIsActiveSearchMatch = isActiveMatchBlock
             val textSizePx = TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_SP,
                 ReaderTypography.bodyTextSp(zoom) * 0.92f,
@@ -355,7 +378,13 @@ internal class TableBlockView(
                     val idx = r * cols + c
                     val cell = model.cells.getOrNull(idx) ?: continue
                     val paint = if (cell.isHeader) headerPaint else bodyPaint
-                    val spanned = ReaderSpanBuilder.build(cell.text, cell.spans, palette)
+                    val spanned = ReaderSpanBuilder.build(
+                        cell.text,
+                        cell.spans,
+                        palette,
+                        currentSearch.copy(activeOccurrenceInBlock = -1),
+                        currentIsActiveSearchMatch
+                    )
                     spannedCells[idx] = spanned
                     val desired = ceil(Layout.getDesiredWidth(spanned, paint)).toInt() + cellPadH * 2
                     val clamped = desired.coerceIn(minColW, maxColW)

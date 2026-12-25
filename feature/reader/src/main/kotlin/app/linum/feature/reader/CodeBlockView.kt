@@ -7,30 +7,47 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextUtils
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.graphics.withTranslation
 import androidx.core.view.isVisible
+import app.linum.core.designsystem.R as DesignR
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.ZoomState
 import kotlin.math.ceil
 
 /**
- * Native monospace code-block renderer with horizontal scrolling (zero line wrapping corruption)
- * and a clean language tag header, capped to Linum's `680 dp` centered editorial measure.
+ * Native monospace code-block renderer with horizontal scrolling (zero line wrapping corruption),
+ * a clean header with language tag + one-tap `48 dp` copy button, and optional search match
+ * highlighting, capped to Linum's `680 dp` centered editorial measure.
  */
 @SuppressLint("ViewConstructor")
-internal class CodeBlockView(context: Context, private val palette: ReaderThemePalette) : FrameLayout(context) {
+internal class CodeBlockView(
+    context: Context,
+    private val palette: ReaderThemePalette,
+    private val onCopyCode: (String) -> Boolean
+) : FrameLayout(context) {
 
     private val cardContainer: LinearLayout
+    private val headerRow: LinearLayout
     private val languageText: TextView
+    private val copyButton: ImageButton
     private val dividerView: View
     private val horizontalScroll: HorizontalScrollView
     private val codeCanvas: MonospaceCodeCanvasView
@@ -38,9 +55,12 @@ internal class CodeBlockView(context: Context, private val palette: ReaderThemeP
     private val topPadPx: Int
     private val bottomPadPx: Int
     private var measuredSidePadPx: Int = 0
+    private var resetCopyIconRunnable: Runnable? = null
 
     private var boundBlock: RenderBlock.CodeBlock? = null
     private var boundZoom: ZoomState = ZoomState()
+    private var boundSearch: ReaderSearchHighlight = ReaderSearchHighlight.EMPTY
+    private var boundIsActiveSearchMatch: Boolean = false
 
     init {
         topPadPx = palette.dp(ReaderTypography.CODE_TOP_SPACING_DP)
@@ -59,8 +79,43 @@ internal class CodeBlockView(context: Context, private val palette: ReaderThemeP
             typeface = Typeface.MONOSPACE
             setTextColor(palette.docTextSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, BASE_LANG_TEXT_SP)
-            setPadding(palette.dp(14f), palette.dp(8f), palette.dp(14f), palette.dp(6f))
-            isVisible = false
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPaddingRelative(palette.dp(14f), palette.dp(8f), palette.dp(8f), palette.dp(8f))
+        }
+
+        val selectableBgRes = TypedValue().also { tv ->
+            context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)
+        }.resourceId
+
+        copyButton = ImageButton(context).apply {
+            if (selectableBgRes != 0) setBackgroundResource(selectableBgRes)
+            scaleType = ImageView.ScaleType.CENTER
+            setImageResource(DesignR.drawable.ic_linum_copy)
+            setColorFilter(palette.docTextSecondary)
+            contentDescription = context.getString(R.string.reader_copy_code_cd)
+            setOnClickListener { view ->
+                val codeToCopy = boundBlock?.code.orEmpty()
+                if (codeToCopy.isNotEmpty() && onCopyCode(codeToCopy)) {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    showCopiedCheckmark()
+                }
+            }
+        }
+
+        headerRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = palette.dp(48f)
+            setPaddingRelative(0, 0, palette.dp(4f), 0)
+            addView(
+                languageText,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            addView(
+                copyButton,
+                LinearLayout.LayoutParams(palette.dp(48f), palette.dp(48f))
+            )
         }
 
         dividerView = View(context).apply {
@@ -69,7 +124,6 @@ internal class CodeBlockView(context: Context, private val palette: ReaderThemeP
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 palette.dp(1f)
             )
-            isVisible = false
         }
 
         codeCanvas = MonospaceCodeCanvasView(context, palette)
@@ -83,7 +137,7 @@ internal class CodeBlockView(context: Context, private val palette: ReaderThemeP
         }
 
         cardContainer.addView(
-            languageText,
+            headerRow,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         )
         cardContainer.addView(dividerView)
@@ -98,25 +152,47 @@ internal class CodeBlockView(context: Context, private val palette: ReaderThemeP
         )
     }
 
-    fun bind(block: RenderBlock.CodeBlock, zoom: ZoomState) {
+    fun bind(
+        block: RenderBlock.CodeBlock,
+        zoom: ZoomState,
+        searchHighlight: ReaderSearchHighlight = ReaderSearchHighlight.EMPTY,
+        isActiveMatchBlock: Boolean = false
+    ) {
         val isNewBlock = boundBlock != block
-        if (!isNewBlock && boundZoom == zoom) return
+        val sameSearch = boundSearch.query == searchHighlight.query &&
+            boundSearch.caseSensitive == searchHighlight.caseSensitive &&
+            boundIsActiveSearchMatch == isActiveMatchBlock &&
+            (!isActiveMatchBlock || boundSearch.activeOccurrenceInBlock == searchHighlight.activeOccurrenceInBlock)
+        if (!isNewBlock && boundZoom == zoom && sameSearch) {
+            return
+        }
         boundBlock = block
         boundZoom = zoom
+        boundSearch = searchHighlight
+        boundIsActiveSearchMatch = isActiveMatchBlock
 
-        val hasLang = block.language.isNotBlank()
-        languageText.isVisible = hasLang
-        dividerView.isVisible = hasLang
-        if (hasLang) {
-            languageText.text = block.language
-            languageText.setTextSize(TypedValue.COMPLEX_UNIT_SP, BASE_LANG_TEXT_SP * zoom.clampedScale)
+        if (isNewBlock) {
+            resetCopyIconImmediately()
         }
 
-        codeCanvas.bind(block.code, zoom)
+        val hasLang = block.language.isNotBlank()
+        val hasCode = block.code.isNotEmpty()
+        val showHeader = hasLang || hasCode
+        headerRow.isVisible = showHeader
+        dividerView.isVisible = showHeader
+        languageText.text = if (hasLang) block.language else ""
+        languageText.setTextSize(TypedValue.COMPLEX_UNIT_SP, BASE_LANG_TEXT_SP * zoom.clampedScale)
+        copyButton.isVisible = hasCode
+
+        codeCanvas.bind(block.language, block.code, zoom, searchHighlight, isActiveMatchBlock)
         if (isNewBlock) {
             horizontalScroll.scrollTo(0, 0)
         }
-        contentDescription = block.code
+    }
+
+    override fun onDetachedFromWindow() {
+        resetCopyIconImmediately()
+        super.onDetachedFromWindow()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -148,13 +224,37 @@ internal class CodeBlockView(context: Context, private val palette: ReaderThemeP
         )
     }
 
+    private fun showCopiedCheckmark() {
+        resetCopyIconRunnable?.let { copyButton.removeCallbacks(it) }
+        copyButton.setImageResource(DesignR.drawable.ic_linum_check)
+        copyButton.setColorFilter(palette.accentPrimary)
+        copyButton.contentDescription = context.getString(R.string.reader_code_copied_cd)
+        val revert = Runnable {
+            resetCopyIconRunnable = null
+            copyButton.setImageResource(DesignR.drawable.ic_linum_copy)
+            copyButton.setColorFilter(palette.docTextSecondary)
+            copyButton.contentDescription = context.getString(R.string.reader_copy_code_cd)
+        }
+        resetCopyIconRunnable = revert
+        copyButton.postDelayed(revert, COPY_CHECKMARK_DURATION_MS)
+    }
+
+    private fun resetCopyIconImmediately() {
+        resetCopyIconRunnable?.let { copyButton.removeCallbacks(it) }
+        resetCopyIconRunnable = null
+        copyButton.setImageResource(DesignR.drawable.ic_linum_copy)
+        copyButton.setColorFilter(palette.docTextSecondary)
+        copyButton.contentDescription = context.getString(R.string.reader_copy_code_cd)
+    }
+
     private class MonospaceCodeCanvasView(context: Context, private val palette: ReaderThemePalette) : View(context) {
         private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.MONOSPACE
             color = palette.docText
             density = context.resources.displayMetrics.density
         }
-        private var code: String = ""
+        private var rawCode: String = ""
+        private var displayCode: CharSequence = ""
         private var cachedMaxLineWidthPx: Int = 1
         private var layout: StaticLayout? = null
         private var layoutWidth: Int = -1
@@ -162,14 +262,31 @@ internal class CodeBlockView(context: Context, private val palette: ReaderThemeP
         private val padV = palette.dp(12f)
         private val maxCodeLineWidthPx = palette.dp(MAX_CODE_LINE_WIDTH_DP)
 
-        fun bind(codeText: String, zoom: ZoomState) {
-            code = codeText
+        fun bind(
+            language: String,
+            codeText: String,
+            zoom: ZoomState,
+            searchHighlight: ReaderSearchHighlight,
+            isActiveMatchBlock: Boolean
+        ) {
+            val textOrSizeChanged = rawCode != codeText ||
+                paint.textSize != TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP,
+                    ReaderTypography.codeTextSp(zoom),
+                    resources.displayMetrics
+                )
+            rawCode = codeText
             paint.textSize = TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_SP,
                 ReaderTypography.codeTextSp(zoom),
                 resources.displayMetrics
             )
-            cachedMaxLineWidthPx = computeMaxLineWidthPx()
+            displayCode = buildHighlightedCode(codeText, searchHighlight, isActiveMatchBlock)
+            val preview = codeText.take(MAX_A11Y_CODE_PREVIEW_CHARS)
+            contentDescription = if (language.isNotBlank()) "$language: $preview" else preview
+            if (textOrSizeChanged) {
+                cachedMaxLineWidthPx = computeMaxLineWidthPx()
+            }
             layout = null
             layoutWidth = -1
             requestLayout()
@@ -193,15 +310,46 @@ internal class CodeBlockView(context: Context, private val palette: ReaderThemeP
             }
         }
 
+        private fun buildHighlightedCode(
+            code: String,
+            searchHighlight: ReaderSearchHighlight,
+            isActiveMatchBlock: Boolean
+        ): CharSequence {
+            if (!searchHighlight.isActive || code.isEmpty()) return code
+            val ranges = ReaderSearchNavigator.findHighlightRangesInText(
+                text = code,
+                query = searchHighlight.query,
+                caseSensitive = searchHighlight.caseSensitive
+            )
+            if (ranges.isEmpty()) return code
+            val activeOrd = if (isActiveMatchBlock) searchHighlight.activeOccurrenceInBlock else -1
+            val highlightAllActive = isActiveMatchBlock && activeOrd !in ranges.indices
+            val ssb = SpannableStringBuilder(code)
+            for (idx in ranges.indices) {
+                val range = ranges[idx]
+                val start = range.first.coerceIn(0, code.length)
+                val end = (range.last + 1).coerceIn(start, code.length)
+                if (start < end) {
+                    val isActiveSpan = highlightAllActive || (isActiveMatchBlock && idx == activeOrd)
+                    val bgColor = if (isActiveSpan) palette.docSearchHighlightActive else palette.docSearchHighlight
+                    ssb.setSpan(BackgroundColorSpan(bgColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    if (isActiveSpan) {
+                        ssb.setSpan(ForegroundColorSpan(palette.docText), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                }
+            }
+            return ssb
+        }
+
         private fun computeMaxLineWidthPx(): Int {
-            if (code.isEmpty()) return 1
+            if (rawCode.isEmpty()) return 1
             var maxW = 0f
             var start = 0
-            while (start <= code.length) {
-                val nl = code.indexOf('\n', start)
-                val end = if (nl >= 0) nl else code.length
+            while (start <= rawCode.length) {
+                val nl = rawCode.indexOf('\n', start)
+                val end = if (nl >= 0) nl else rawCode.length
                 if (end > start) {
-                    val w = Layout.getDesiredWidth(code, start, end, paint)
+                    val w = Layout.getDesiredWidth(rawCode, start, end, paint)
                     if (w > maxW) maxW = w
                     if (maxW >= maxCodeLineWidthPx) {
                         return maxCodeLineWidthPx
@@ -216,7 +364,7 @@ internal class CodeBlockView(context: Context, private val palette: ReaderThemeP
         private fun ensureLayout(widthPx: Int): StaticLayout {
             val existing = layout
             if (existing != null && layoutWidth == widthPx) return existing
-            val built = StaticLayout.Builder.obtain(code, 0, code.length, paint, widthPx)
+            val built = StaticLayout.Builder.obtain(displayCode, 0, displayCode.length, paint, widthPx)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                 .setLineSpacing(0f, ReaderTypography.CODE_LINE_SPACING_MULT)
                 .setIncludePad(false)
@@ -230,5 +378,7 @@ internal class CodeBlockView(context: Context, private val palette: ReaderThemeP
     private companion object {
         const val BASE_LANG_TEXT_SP: Float = 12f
         const val MAX_CODE_LINE_WIDTH_DP: Float = 16_384f
+        const val COPY_CHECKMARK_DURATION_MS: Long = 1_500L
+        const val MAX_A11Y_CODE_PREVIEW_CHARS: Int = 400
     }
 }

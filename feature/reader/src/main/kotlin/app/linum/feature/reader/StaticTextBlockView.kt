@@ -10,6 +10,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.TypedValue
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -28,14 +29,16 @@ import kotlin.math.ceil
  * [RenderBlock.Heading], [RenderBlock.Paragraph], [RenderBlock.BlockQuote], and [RenderBlock.ListItem].
  *
  * Caches its [StaticLayout] across repeated measure passes, draws quote bars / list bullets /
- * task checkboxes / heading hairlines directly on [Canvas], hit-tests inline link taps with
- * glyph accuracy, and exposes TalkBack headings, task states, and link actions.
+ * interactive task checkboxes / heading hairlines directly on [Canvas], hit-tests checkboxes
+ * and inline link taps with glyph accuracy, highlights search matches, and exposes TalkBack
+ * headings, task actions, and link actions.
  */
 @SuppressLint("ViewConstructor")
 internal class StaticTextBlockView(
     context: Context,
     private val palette: ReaderThemePalette,
-    private val onLinkTapped: (String) -> Unit
+    private val onLinkTapped: (String) -> Unit,
+    private val onTaskToggled: (blockIndex: Int, item: RenderBlock.ListItem, newChecked: Boolean) -> Unit
 ) : View(context) {
 
     private val italicTypeface: Typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
@@ -47,14 +50,21 @@ internal class StaticTextBlockView(
         density = context.resources.displayMetrics.density
     }
     private val checkboxRect = RectF()
+    private val checkboxHitRect = RectF()
     private val touchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
-    private val linkActionIds = ArrayList<Int>()
+    private val customActionIds = ArrayList<Int>()
 
+    private var boundBlockIndex: Int = -1
     private var boundBlock: RenderBlock? = null
     private var boundZoom: ZoomState = ZoomState()
+    private var boundSearch: ReaderSearchHighlight = ReaderSearchHighlight.EMPTY
+    private var boundIsActiveSearchMatch: Boolean = false
+    private var boundReadOnly: Boolean = false
+
     private var renderedText: CharSequence = ""
     private var activeSpans: List<InlineSpan> = emptyList()
     private var hasLinks: Boolean = false
+    private var hasTaskCheckbox: Boolean = false
     private var lineSpacingMult: Float = LinumTokens.READER_LINE_HEIGHT_MULTIPLIER
 
     private var cachedLayout: StaticLayout? = null
@@ -71,25 +81,52 @@ internal class StaticTextBlockView(
 
     private var downX: Float = 0f
     private var downY: Float = 0f
-    private var trackingTap: Boolean = false
+    private var trackingLinkTap: Boolean = false
+    private var trackingCheckboxTap: Boolean = false
 
     init {
         isFocusable = false
         isClickable = false
     }
 
-    fun bind(block: RenderBlock, zoom: ZoomState) {
-        trackingTap = false
-        if (boundBlock == block && boundZoom == zoom && cachedLayout != null) return
+    fun bind(
+        blockIndex: Int,
+        block: RenderBlock,
+        zoom: ZoomState,
+        searchHighlight: ReaderSearchHighlight = ReaderSearchHighlight.EMPTY,
+        isActiveMatchBlock: Boolean = false,
+        isReadOnly: Boolean = false
+    ) {
+        trackingLinkTap = false
+        trackingCheckboxTap = false
+        val sameSearch = boundSearch.query == searchHighlight.query &&
+            boundSearch.caseSensitive == searchHighlight.caseSensitive &&
+            boundIsActiveSearchMatch == isActiveMatchBlock &&
+            (!isActiveMatchBlock || boundSearch.activeOccurrenceInBlock == searchHighlight.activeOccurrenceInBlock)
+        if (boundBlockIndex == blockIndex &&
+            boundBlock == block &&
+            boundZoom == zoom &&
+            sameSearch &&
+            boundReadOnly == isReadOnly &&
+            cachedLayout != null
+        ) {
+            return
+        }
+        boundBlockIndex = blockIndex
         boundBlock = block
         boundZoom = zoom
+        boundSearch = searchHighlight
+        boundIsActiveSearchMatch = isActiveMatchBlock
+        boundReadOnly = isReadOnly
         cachedLayout = null
         cachedLayoutWidth = -1
+        checkboxHitRect.setEmpty()
 
         val (topDp, bottomDp) = ReaderTypography.verticalSpacingDp(block)
         topPadPx = palette.dp(topDp)
         bottomPadPx = palette.dp(bottomDp)
         drawHeadingRule = false
+        hasTaskCheckbox = false
 
         var plainText = ""
         when (block) {
@@ -99,7 +136,13 @@ internal class StaticTextBlockView(
                 textPaint.color = if (block.level == 6) palette.docTextSecondary else palette.docText
                 textPaint.textSize = spToPx(ReaderTypography.headingTextSp(block.level, zoom))
                 lineSpacingMult = ReaderTypography.headingLineMultiplier(block.level)
-                renderedText = ReaderSpanBuilder.build(block.text, block.spans, palette)
+                renderedText = ReaderSpanBuilder.build(
+                    block.text,
+                    block.spans,
+                    palette,
+                    searchHighlight,
+                    isActiveMatchBlock
+                )
                 activeSpans = block.spans
                 drawHeadingRule = block.level <= 2
                 if (drawHeadingRule) {
@@ -115,7 +158,13 @@ internal class StaticTextBlockView(
                 textPaint.color = palette.docText
                 textPaint.textSize = spToPx(ReaderTypography.bodyTextSp(zoom))
                 lineSpacingMult = LinumTokens.READER_LINE_HEIGHT_MULTIPLIER
-                renderedText = ReaderSpanBuilder.build(block.text, block.spans, palette)
+                renderedText = ReaderSpanBuilder.build(
+                    block.text,
+                    block.spans,
+                    palette,
+                    searchHighlight,
+                    isActiveMatchBlock
+                )
                 activeSpans = block.spans
                 contentDescription = block.text
                 ViewCompat.setAccessibilityHeading(this, false)
@@ -127,7 +176,13 @@ internal class StaticTextBlockView(
                 textPaint.color = palette.docTextSecondary
                 textPaint.textSize = spToPx(ReaderTypography.bodyTextSp(zoom))
                 lineSpacingMult = LinumTokens.READER_LINE_HEIGHT_MULTIPLIER
-                renderedText = ReaderSpanBuilder.build(block.text, block.spans, palette)
+                renderedText = ReaderSpanBuilder.build(
+                    block.text,
+                    block.spans,
+                    palette,
+                    searchHighlight,
+                    isActiveMatchBlock
+                )
                 activeSpans = block.spans
                 contentDescription = block.text
                 ViewCompat.setAccessibilityHeading(this, false)
@@ -139,8 +194,15 @@ internal class StaticTextBlockView(
                 textPaint.color = palette.docText
                 textPaint.textSize = spToPx(ReaderTypography.bodyTextSp(zoom))
                 lineSpacingMult = LinumTokens.READER_LINE_HEIGHT_MULTIPLIER
-                renderedText = ReaderSpanBuilder.build(block.text, block.spans, palette)
+                renderedText = ReaderSpanBuilder.build(
+                    block.text,
+                    block.spans,
+                    palette,
+                    searchHighlight,
+                    isActiveMatchBlock
+                )
                 activeSpans = block.spans
+                hasTaskCheckbox = block.checked != null
                 contentDescription = when {
                     block.checked == true -> context.getString(R.string.reader_task_checked, block.text)
                     block.checked == false -> context.getString(R.string.reader_task_unchecked, block.text)
@@ -159,7 +221,7 @@ internal class StaticTextBlockView(
         }
 
         hasLinks = activeSpans.any { it.style == InlineStyle.LINK && it.linkTarget != null }
-        updateLinkAccessibilityActions(plainText, activeSpans)
+        updateAccessibilityActions(blockIndex, block, plainText, activeSpans, isReadOnly)
 
         markerPaint.textSize = textPaint.textSize
         markerPaint.typeface = Typeface.DEFAULT
@@ -191,8 +253,19 @@ internal class StaticTextBlockView(
 
         val textWidth = (columnWidth - extraIndentPx).coerceAtLeast(1)
         val layout = ensureStaticLayout(textWidth)
-        val measuredHeight = topPadPx + layout.height + bottomPadPx
-        setMeasuredDimension(totalWidth, measuredHeight.coerceAtLeast(1))
+        val rawHeight = (topPadPx + layout.height + bottomPadPx).coerceAtLeast(1)
+        val measuredHeight = if (hasTaskCheckbox) {
+            maxOf(rawHeight, palette.dp(MIN_TASK_TOUCH_HEIGHT_DP))
+        } else {
+            rawHeight
+        }
+        textOriginYPx = if (hasTaskCheckbox && measuredHeight > rawHeight) {
+            ((measuredHeight - layout.height) / 2f).coerceAtLeast(topPadPx.toFloat())
+        } else {
+            topPadPx.toFloat()
+        }
+        updateCheckboxHitRect(layout, measuredHeight)
+        setMeasuredDimension(totalWidth, measuredHeight)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -219,30 +292,60 @@ internal class StaticTextBlockView(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!hasLinks) return false
+        if (!hasLinks && !hasTaskCheckbox) return false
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (findLinkAt(event.x, event.y) != null) {
+                trackingCheckboxTap = false
+                trackingLinkTap = false
+                if (hasLinks && event.x >= textOriginXPx && findLinkAt(event.x, event.y) != null) {
                     downX = event.x
                     downY = event.y
-                    trackingTap = true
+                    trackingLinkTap = true
                     return true
                 }
-                trackingTap = false
+                if (hasTaskCheckbox && checkboxHitRect.contains(event.x, event.y)) {
+                    downX = event.x
+                    downY = event.y
+                    trackingCheckboxTap = true
+                    return true
+                }
+                if (hasLinks && findLinkAt(event.x, event.y) != null) {
+                    downX = event.x
+                    downY = event.y
+                    trackingLinkTap = true
+                    return true
+                }
                 return false
             }
 
             MotionEvent.ACTION_MOVE -> {
-                if (trackingTap && (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop)) {
-                    trackingTap = false
+                if ((trackingCheckboxTap || trackingLinkTap) &&
+                    (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop)
+                ) {
+                    trackingCheckboxTap = false
+                    trackingLinkTap = false
                 }
-                return trackingTap
+                return trackingCheckboxTap || trackingLinkTap
             }
 
             MotionEvent.ACTION_UP -> {
-                if (trackingTap) {
-                    trackingTap = false
+                if (trackingCheckboxTap) {
+                    trackingCheckboxTap = false
+                    val item = boundBlock as? RenderBlock.ListItem
+                    val currentChecked = item?.checked
+                    if (item != null && currentChecked != null && checkboxHitRect.contains(event.x, event.y)) {
+                        performClick()
+                        if (!boundReadOnly) {
+                            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        onTaskToggled(boundBlockIndex, item, !currentChecked)
+                        return true
+                    }
+                    return false
+                }
+                if (trackingLinkTap) {
+                    trackingLinkTap = false
                     val url = findLinkAt(event.x, event.y)
                     if (url != null) {
                         performClick()
@@ -254,7 +357,8 @@ internal class StaticTextBlockView(
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                trackingTap = false
+                trackingCheckboxTap = false
+                trackingLinkTap = false
                 return false
             }
         }
@@ -276,13 +380,33 @@ internal class StaticTextBlockView(
         )
     }
 
-    private fun updateLinkAccessibilityActions(text: String, spans: List<InlineSpan>) {
-        for (actionId in linkActionIds) {
+    private fun updateAccessibilityActions(
+        blockIndex: Int,
+        block: RenderBlock,
+        text: String,
+        spans: List<InlineSpan>,
+        isReadOnly: Boolean
+    ) {
+        for (actionId in customActionIds) {
             ViewCompat.removeAccessibilityAction(this, actionId)
         }
-        linkActionIds.clear()
-        if (!hasLinks) return
+        customActionIds.clear()
 
+        if (block is RenderBlock.ListItem && block.checked != null && !isReadOnly) {
+            val currentChecked = block.checked ?: return
+            val labelRes = if (currentChecked) {
+                R.string.reader_uncheck_task_action
+            } else {
+                R.string.reader_check_task_action
+            }
+            val id = ViewCompat.addAccessibilityAction(this, context.getString(labelRes)) { _, _ ->
+                onTaskToggled(blockIndex, block, !currentChecked)
+                true
+            }
+            customActionIds.add(id)
+        }
+
+        if (!hasLinks) return
         var added = 0
         for (span in spans) {
             val target = span.linkTarget ?: continue
@@ -295,10 +419,33 @@ internal class StaticTextBlockView(
                 onLinkTapped(target)
                 true
             }
-            linkActionIds.add(id)
+            customActionIds.add(id)
             added += 1
             if (added >= MAX_ACCESSIBILITY_LINK_ACTIONS) break
         }
+    }
+
+    private fun updateCheckboxHitRect(layout: StaticLayout, measuredHeightPx: Int) {
+        val item = boundBlock as? RenderBlock.ListItem
+        if (item == null || item.checked == null || layout.lineCount == 0 || appliedExtraIndentPx <= 0) {
+            checkboxHitRect.setEmpty()
+            return
+        }
+        val depthPx = palette.dpF(item.depth.coerceAtMost(ReaderTypography.MAX_VISUAL_LIST_DEPTH) * 20f)
+        val boxSize = checkboxBoxSizePx()
+        val maxLeft = (textOriginXPx - boxSize - palette.dpF(4f)).coerceAtLeast(contentLeftPx)
+        val markerLeft = (contentLeftPx + depthPx).coerceAtMost(maxLeft)
+        val firstBaseline = textOriginYPx + layout.getLineBaseline(0)
+        val fm = textPaint.fontMetrics
+        val centerY = firstBaseline + (fm.ascent + fm.descent) / 2f
+        val halfTarget = palette.dpF(24f)
+
+        val left = (markerLeft + boxSize / 2f - halfTarget).coerceAtLeast(0f)
+        // Stop strictly at textOriginXPx so leading links on the first word are never shadowed.
+        val right = (markerLeft + boxSize / 2f + halfTarget).coerceAtMost(textOriginXPx)
+        val top = (centerY - halfTarget).coerceAtLeast(0f)
+        val bottom = (centerY + halfTarget).coerceAtMost(measuredHeightPx.toFloat())
+        checkboxHitRect.set(left, top, right, bottom)
     }
 
     @SuppressLint("WrongConstant") // LineBreaker constants require API 29+; Layout constants match on minSdk 26.
@@ -442,6 +589,7 @@ internal class StaticTextBlockView(
 
     private companion object {
         const val MIN_TEXT_COLUMN_DP: Float = 120f
+        const val MIN_TASK_TOUCH_HEIGHT_DP: Float = 48f
         const val MAX_ACCESSIBILITY_LINK_ACTIONS: Int = 16
     }
 }

@@ -8,21 +8,40 @@ import app.linum.core.model.ZoomState
 
 /**
  * Synchronous virtualized [RecyclerView.Adapter] binding [RenderBlock] entries to dedicated
- * `StaticLayout` Canvas views with zero WebView overhead, zero async `DiffUtil` race conditions,
- * and instant viewport zoom reflow.
+ * `StaticLayout` Canvas views with zero WebView overhead, instant viewport zoom reflow,
+ * in-place task checkbox updates, one-tap code copying, and lazy visible-block search highlights.
  */
-internal class ReaderBlockAdapter(private val palette: ReaderThemePalette, private val onLinkTapped: (String) -> Unit) :
-    RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+internal class ReaderBlockAdapter(
+    private val palette: ReaderThemePalette,
+    private val onLinkTapped: (String) -> Unit,
+    private val onTaskToggled: (blockIndex: Int, item: RenderBlock.ListItem, newChecked: Boolean) -> Unit,
+    private val onCopyCode: (String) -> Boolean
+) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
-    private var blocks: List<RenderBlock> = emptyList()
+    private val blocks: ArrayList<RenderBlock> = ArrayList()
 
     var currentZoom: ZoomState = ZoomState()
         private set
 
+    var searchHighlight: ReaderSearchHighlight = ReaderSearchHighlight.EMPTY
+        private set
+
+    var isReadOnly: Boolean = false
+        private set
+
     @SuppressLint("NotifyDataSetChanged") // Synchronous commit avoids async DiffUtil desync with itemAnimator = null.
-    fun submitBlocks(nextBlocks: List<RenderBlock>) {
-        blocks = nextBlocks
+    fun submitBlocks(nextBlocks: List<RenderBlock>, readOnly: Boolean) {
+        blocks.clear()
+        blocks.addAll(nextBlocks)
+        isReadOnly = readOnly
+        searchHighlight = ReaderSearchHighlight.EMPTY
         notifyDataSetChanged()
+    }
+
+    fun updateBlockAt(position: Int, updatedBlock: RenderBlock) {
+        if (position !in blocks.indices) return
+        blocks[position] = updatedBlock
+        notifyItemChanged(position, PAYLOAD_TASK_TOGGLE)
     }
 
     fun updateZoom(nextZoom: ZoomState) {
@@ -30,6 +49,28 @@ internal class ReaderBlockAdapter(private val palette: ReaderThemePalette, priva
         currentZoom = nextZoom
         if (blocks.isNotEmpty()) {
             notifyItemRangeChanged(0, blocks.size, PAYLOAD_ZOOM)
+        }
+    }
+
+    fun updateSearchHighlight(nextHighlight: ReaderSearchHighlight) {
+        if (searchHighlight == nextHighlight) return
+        val prev = searchHighlight
+        searchHighlight = nextHighlight
+        if (blocks.isEmpty()) return
+
+        // Fast path: when query & case sensitivity are unchanged and only the active match block moved,
+        // rebind just the old and new active blocks instead of invalidating the full visible range.
+        if (prev.query == nextHighlight.query && prev.caseSensitive == nextHighlight.caseSensitive) {
+            if (prev.activeBlockIndex in blocks.indices) {
+                notifyItemChanged(prev.activeBlockIndex, PAYLOAD_SEARCH)
+            }
+            if (nextHighlight.activeBlockIndex in blocks.indices &&
+                nextHighlight.activeBlockIndex != prev.activeBlockIndex
+            ) {
+                notifyItemChanged(nextHighlight.activeBlockIndex, PAYLOAD_SEARCH)
+            }
+        } else {
+            notifyItemRangeChanged(0, blocks.size, PAYLOAD_SEARCH)
         }
     }
 
@@ -58,12 +99,12 @@ internal class ReaderBlockAdapter(private val palette: ReaderThemePalette, priva
         )
         return when (viewType) {
             TYPE_TEXT_BLOCK -> {
-                val view = StaticTextBlockView(ctx, palette, onLinkTapped).apply { layoutParams = lp }
+                val view = StaticTextBlockView(ctx, palette, onLinkTapped, onTaskToggled).apply { layoutParams = lp }
                 TextBlockHolder(view)
             }
 
             TYPE_CODE_BLOCK -> {
-                val view = CodeBlockView(ctx, palette).apply { layoutParams = lp }
+                val view = CodeBlockView(ctx, palette, onCopyCode).apply { layoutParams = lp }
                 CodeBlockHolder(view)
             }
 
@@ -83,10 +124,31 @@ internal class ReaderBlockAdapter(private val palette: ReaderThemePalette, priva
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val block = blocks[position]
+        val isActiveMatch = searchHighlight.isActive && position == searchHighlight.activeBlockIndex
         when (holder) {
-            is TextBlockHolder -> holder.view.bind(block, currentZoom)
-            is CodeBlockHolder -> holder.view.bind(block as RenderBlock.CodeBlock, currentZoom)
-            is TableBlockHolder -> holder.view.bind(block as RenderBlock.Table, currentZoom)
+            is TextBlockHolder -> holder.view.bind(
+                blockIndex = position,
+                block = block,
+                zoom = currentZoom,
+                searchHighlight = searchHighlight,
+                isActiveMatchBlock = isActiveMatch,
+                isReadOnly = isReadOnly
+            )
+
+            is CodeBlockHolder -> holder.view.bind(
+                block = block as RenderBlock.CodeBlock,
+                zoom = currentZoom,
+                searchHighlight = searchHighlight,
+                isActiveMatchBlock = isActiveMatch
+            )
+
+            is TableBlockHolder -> holder.view.bind(
+                table = block as RenderBlock.Table,
+                zoom = currentZoom,
+                searchHighlight = searchHighlight,
+                isActiveMatchBlock = isActiveMatch
+            )
+
             is ThematicBreakHolder -> Unit
         }
     }
@@ -106,5 +168,7 @@ internal class ReaderBlockAdapter(private val palette: ReaderThemePalette, priva
         private const val TYPE_THEMATIC_BREAK = 3
         private const val TYPE_TABLE_BLOCK = 4
         private const val PAYLOAD_ZOOM = "zoom"
+        private const val PAYLOAD_SEARCH = "search"
+        private const val PAYLOAD_TASK_TOGGLE = "task_toggle"
     }
 }
