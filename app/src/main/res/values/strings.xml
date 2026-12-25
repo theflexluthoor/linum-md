@@ -4,7 +4,12 @@
   <string name="mode_read">Reading</string>
   <string name="mode_edit">Editing</string>
   <string name="doc_back_to_workspace_cd">Back to workspace</string>
+  <string name="doc_search_cd">Find in document</string>
+  <string name="doc_toc_cd">Table of contents</string>
   <string name="doc_save_cd">Save document (hold for Save As)</string>
+  <string name="doc_code_copied">Code copied to clipboard.</string>
+  <string name="doc_code_copy_failed">Code block is too large to copy to clipboard.</string>
+  <string name="doc_task_readonly">Document is read-only – save a copy to edit checkboxes.</string>
   <string name="doc_editor_hint">Start writing Markdown…</string>
   <string name="doc_title_unsaved">%1$s •</string>
   <string name="doc_saved_toast">Saved: %1$s</string>

@@ -3,6 +3,7 @@ package app.linum.android
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -30,18 +31,27 @@ import app.linum.core.model.RecentDocument
 import app.linum.core.model.RecoverySnapshot
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.ScrollAnchor
+import app.linum.core.model.SearchMatch
+import app.linum.core.model.SearchOptions
 import app.linum.core.model.ZoomState
 import app.linum.core.nativebridge.LinumNativeBridge
 import app.linum.core.nativebridge.NativeDocumentSession
 import app.linum.core.storage.ReaderPreferencesStore
 import app.linum.core.storage.RecoveryJournal
 import app.linum.core.storage.SafDocumentStorage
+import app.linum.feature.reader.MarkdownTaskToggle
 import app.linum.feature.reader.ReaderCallbacks
 import app.linum.feature.reader.ReaderHostView
+import app.linum.feature.reader.ReaderSearchBarCallbacks
+import app.linum.feature.reader.ReaderSearchBarView
+import app.linum.feature.reader.ReaderSearchHighlight
+import app.linum.feature.reader.ReaderSearchNavigator
+import app.linum.feature.reader.ReaderTocSheet
 import app.linum.feature.workspace.FolderBreadcrumb
 import app.linum.feature.workspace.WorkspaceCallbacks
 import app.linum.feature.workspace.WorkspaceController
 import app.linum.feature.workspace.WorkspaceHostView
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import java.io.FileNotFoundException
@@ -64,6 +74,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var workspaceController: WorkspaceController
     private lateinit var workspaceView: WorkspaceHostView
     private lateinit var readerView: ReaderHostView
+    private lateinit var readerSearchBar: ReaderSearchBarView
     private lateinit var backCallback: OnBackPressedCallback
 
     private var activeDocument: ActiveDocumentState? = null
@@ -76,9 +87,20 @@ class MainActivity : AppCompatActivity() {
     private var recoveryDebounceJob: Job? = null
     private var statusUpdateJob: Job? = null
     private var readerRenderJob: Job? = null
+    private var searchJob: Job? = null
     private var openDocumentJob: Job? = null
     private var saveJob: Job? = null
     private var activeDialog: AlertDialog? = null
+    private var activeTocSheet: BottomSheetDialog? = null
+
+    private var searchMatches: List<SearchMatch> = emptyList()
+    private var activeSearchMatchIndex: Int = -1
+    private var activeSearchQuery: String = ""
+    private var activeSearchCaseSensitive: Boolean = false
+    private var pendingRestoreSearchOpen: Boolean = false
+    private var pendingRestoreSearchQuery: String = ""
+    private var pendingRestoreSearchCaseSensitive: Boolean = false
+    private var pendingRestoreSearchActiveIndex: Int = -1
 
     // Persisted in savedInstanceState so process death during system CreateDocument never writes 0 bytes.
     private var pendingCreateRecoveryKey: String? = null
@@ -190,6 +212,10 @@ class MainActivity : AppCompatActivity() {
             ?.let(::ZoomState)
             ?: ZoomState()
         zoomLoaded = savedInstanceState?.getBoolean(KEY_READER_ZOOM_LOADED, false) ?: false
+        pendingRestoreSearchOpen = savedInstanceState?.getBoolean(KEY_SEARCH_OPEN, false) ?: false
+        pendingRestoreSearchQuery = savedInstanceState?.getString(KEY_SEARCH_QUERY).orEmpty()
+        pendingRestoreSearchCaseSensitive = savedInstanceState?.getBoolean(KEY_SEARCH_CASE_SENSITIVE, false) ?: false
+        pendingRestoreSearchActiveIndex = savedInstanceState?.getInt(KEY_SEARCH_ACTIVE_INDEX, -1) ?: -1
         pendingCreateRecoveryKey = savedInstanceState?.getString(KEY_PENDING_CREATE_KEY)
         pendingSaveAsAfterAction = savedInstanceState?.getBoolean(KEY_PENDING_SAVE_AS_AFTER, false) ?: false
 
@@ -271,6 +297,10 @@ class MainActivity : AppCompatActivity() {
         outState.putString(KEY_DOCUMENT_MODE, currentMode.name)
         outState.putFloat(KEY_READER_ZOOM_SCALE, currentZoom.clampedScale)
         outState.putBoolean(KEY_READER_ZOOM_LOADED, zoomLoaded)
+        outState.putBoolean(KEY_SEARCH_OPEN, readerSearchBar.isOpen)
+        outState.putString(KEY_SEARCH_QUERY, readerSearchBar.currentQuery)
+        outState.putBoolean(KEY_SEARCH_CASE_SENSITIVE, readerSearchBar.isCaseSensitive)
+        outState.putInt(KEY_SEARCH_ACTIVE_INDEX, activeSearchMatchIndex)
         pendingCreateRecoveryKey?.let { outState.putString(KEY_PENDING_CREATE_KEY, it) }
         outState.putBoolean(KEY_PENDING_SAVE_AS_AFTER, pendingSaveAsAfterAction)
 
@@ -299,10 +329,13 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         activeDialog?.dismiss()
         activeDialog = null
+        activeTocSheet?.dismiss()
+        activeTocSheet = null
         zoomLoadJob?.cancel()
         recoveryDebounceJob?.cancel()
         statusUpdateJob?.cancel()
         readerRenderJob?.cancel()
+        searchJob?.cancel()
         openDocumentJob?.cancel()
         val closingSession = activeDocument?.session
         activeDocument = null
@@ -423,8 +456,266 @@ class MainActivity : AppCompatActivity() {
                     val persistScope = (application as? LinumApplication)?.appIoScope ?: lifecycleScope
                     readerPrefs.enqueueZoomSave(zoom, persistScope)
                 }
+
+                override fun onTaskToggled(blockIndex: Int, item: RenderBlock.ListItem, newChecked: Boolean) {
+                    handleReaderTaskToggled(blockIndex, item, newChecked)
+                }
+
+                override fun onCodeBlockCopied(code: String) {
+                    if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+                        showSnackbar(getString(R.string.doc_code_copied))
+                    }
+                }
+
+                override fun onCodeBlockCopyFailed() {
+                    showSnackbar(getString(R.string.doc_code_copy_failed))
+                }
             }
         )
+
+        readerSearchBar = ReaderSearchBarView(
+            container = binding.readerSearchBarContainer,
+            callbacks = object : ReaderSearchBarCallbacks {
+                override fun onSearchQueryChanged(query: String, caseSensitive: Boolean) {
+                    runInDocumentSearch(query, caseSensitive, immediate = false, scrollToMatch = true)
+                }
+
+                override fun onSearchSubmitted() {
+                    if (searchJob?.isActive == true && activeSearchQuery.isNotEmpty()) {
+                        runInDocumentSearch(
+                            activeSearchQuery,
+                            activeSearchCaseSensitive,
+                            immediate = true,
+                            scrollToMatch = true
+                        )
+                    } else {
+                        stepSearchMatch(forward = true)
+                    }
+                }
+
+                override fun onPreviousMatchRequested() = stepSearchMatch(forward = false)
+
+                override fun onNextMatchRequested() = stepSearchMatch(forward = true)
+
+                override fun onSearchClosed() = clearSearchState(closeBar = false)
+            }
+        )
+    }
+
+    private fun handleReaderTaskToggled(blockIndex: Int, item: RenderBlock.ListItem, newChecked: Boolean) {
+        val doc = activeDocument ?: return
+        if (doc.isReadOnly) {
+            showSnackbar(getString(R.string.doc_task_readonly))
+            return
+        }
+        val previousLength = doc.content.length
+        val edit = MarkdownTaskToggle.computeToggle(doc.content, item.startLine, newChecked) ?: return
+
+        doc.content = edit.updatedContent
+        doc.isDirty = true
+        doc.editRevision += 1L
+        applyIncrementalEditToSession(
+            doc = doc,
+            startUtf16 = edit.startUtf16,
+            beforeLenUtf16 = edit.endUtf16 - edit.startUtf16,
+            inserted = edit.replacement,
+            fullFallbackText = edit.updatedContent,
+            allowCoalesce = false
+        )
+
+        // Apply O(1) 1-char edit in-place when lengths match to avoid full Editable rebuild and cursor wipe.
+        suppressEditorChanges = true
+        val editable = binding.editDocumentInput.text
+        if (editable != null && editable.length == previousLength && edit.endUtf16 <= editable.length) {
+            editable.replace(edit.startUtf16, edit.endUtf16, edit.replacement)
+        } else {
+            binding.editDocumentInput.setText(edit.updatedContent)
+        }
+        suppressEditorChanges = false
+
+        readerView.updateBlockAt(blockIndex, item.copy(checked = newChecked))
+        updateDocumentHeader()
+        scheduleRecoveryJournalSave(doc)
+
+        if (readerSearchBar.isOpen && activeSearchQuery.isNotEmpty()) {
+            val prevOffset = searchMatches.getOrNull(activeSearchMatchIndex)?.startUtf16
+            runInDocumentSearch(
+                query = activeSearchQuery,
+                caseSensitive = activeSearchCaseSensitive,
+                immediate = true,
+                scrollToMatch = false,
+                preserveOffsetUtf16 = prevOffset
+            )
+        }
+    }
+
+    private fun showTableOfContentsSheet() {
+        val doc = activeDocument ?: return
+        readerSearchBar.clearInputFocus()
+        hideKeyboard()
+        lifecycleScope.launch {
+            readerRenderJob?.join()
+            if (activeDocument !== doc || currentMode != DocumentMode.READ || isFinishing || isDestroyed) {
+                return@launch
+            }
+            val currentLine = readerView.captureScrollAnchor()?.lineIndex ?: doc.lastAnchor.lineIndex
+            val toc = readerView.extractToc()
+            activeTocSheet?.dismiss()
+            val sheet = ReaderTocSheet.show(
+                context = this@MainActivity,
+                toc = toc,
+                currentLineIndex = currentLine
+            ) { entry ->
+                readerView.scrollToBlockIndex(entry.blockIndex, preferUpperThird = false)
+            }
+            sheet.setOnDismissListener {
+                if (activeTocSheet === sheet) {
+                    activeTocSheet = null
+                }
+            }
+            activeTocSheet = sheet
+        }
+    }
+
+    private fun runInDocumentSearch(
+        query: String,
+        caseSensitive: Boolean,
+        immediate: Boolean,
+        scrollToMatch: Boolean = true,
+        preserveMatchIndex: Int? = null,
+        preserveOffsetUtf16: Int? = null
+    ) {
+        searchJob?.cancel()
+        activeSearchQuery = query
+        activeSearchCaseSensitive = caseSensitive
+
+        if (query.isEmpty()) {
+            searchMatches = emptyList()
+            activeSearchMatchIndex = -1
+            readerSearchBar.updateMatchCounter(-1, 0)
+            readerView.setSearchHighlight(ReaderSearchHighlight.EMPTY)
+            return
+        }
+
+        val doc = activeDocument ?: return
+        val session = doc.session
+        val contentSnapshot = doc.content
+        val revision = doc.editRevision
+        val currentLine = readerView.captureScrollAnchor()?.lineIndex ?: doc.lastAnchor.lineIndex
+
+        searchJob = lifecycleScope.launch {
+            if (!immediate) delay(SEARCH_DEBOUNCE_MS)
+            val matches = withContext(Dispatchers.Default) {
+                executeDocumentSearch(session, contentSnapshot, query, caseSensitive)
+            }
+            if (activeDocument !== doc ||
+                currentMode != DocumentMode.READ ||
+                doc.editRevision != revision ||
+                activeSearchQuery != query ||
+                activeSearchCaseSensitive != caseSensitive ||
+                !readerSearchBar.isOpen
+            ) {
+                return@launch
+            }
+            searchMatches = matches
+            activeSearchMatchIndex = when {
+                matches.isEmpty() -> -1
+                preserveMatchIndex != null && preserveMatchIndex in matches.indices -> preserveMatchIndex
+                preserveOffsetUtf16 != null -> ReaderSearchNavigator.findClosestMatchIndex(matches, preserveOffsetUtf16)
+                else -> ReaderSearchNavigator.findInitialMatchIndex(matches, currentLine)
+            }
+            applyActiveSearchMatch(scrollToMatch = scrollToMatch)
+        }
+    }
+
+    private fun executeDocumentSearch(
+        session: NativeDocumentSession?,
+        contentSnapshot: String,
+        query: String,
+        caseSensitive: Boolean
+    ): List<SearchMatch> {
+        val options = SearchOptions(caseSensitive = caseSensitive)
+        if (session != null) {
+            try {
+                return session.search(query, options)
+            } catch (_: UnsatisfiedLinkError) {
+                // Fall back to pure-Kotlin literal search below.
+            } catch (err: IllegalStateException) {
+                if (err.message?.contains("already closed") == true) {
+                    return emptyList()
+                }
+            }
+        }
+        return ReaderSearchNavigator.fallbackLiteralSearch(contentSnapshot, query, caseSensitive)
+    }
+
+    private fun stepSearchMatch(forward: Boolean) {
+        if (searchJob?.isActive == true && activeSearchQuery.isNotEmpty()) {
+            runInDocumentSearch(
+                query = activeSearchQuery,
+                caseSensitive = activeSearchCaseSensitive,
+                immediate = true,
+                scrollToMatch = true
+            )
+            return
+        }
+        if (searchMatches.isEmpty()) return
+        activeSearchMatchIndex = if (forward) {
+            ReaderSearchNavigator.stepNext(activeSearchMatchIndex, searchMatches.size)
+        } else {
+            ReaderSearchNavigator.stepPrevious(activeSearchMatchIndex, searchMatches.size)
+        }
+        applyActiveSearchMatch(scrollToMatch = true)
+    }
+
+    private fun applyActiveSearchMatch(scrollToMatch: Boolean) {
+        readerSearchBar.updateMatchCounter(activeSearchMatchIndex, searchMatches.size)
+        if (activeSearchMatchIndex in searchMatches.indices) {
+            val match = searchMatches[activeSearchMatchIndex]
+            val blockIdx = readerView.findBlockIndexForLine(match.lineIndex)
+            val block = readerView.blockAt(blockIdx)
+            val occInBlock = if (block != null) {
+                ReaderSearchNavigator.countActiveOccurrenceInBlock(
+                    matches = searchMatches,
+                    activeMatchIndex = activeSearchMatchIndex,
+                    blockStartLine = block.startLine,
+                    blockEndLine = block.endLine
+                )
+            } else {
+                -1
+            }
+            readerView.setSearchHighlight(
+                ReaderSearchHighlight(
+                    query = activeSearchQuery,
+                    caseSensitive = activeSearchCaseSensitive,
+                    activeBlockIndex = blockIdx,
+                    activeOccurrenceInBlock = occInBlock
+                )
+            )
+            if (scrollToMatch && blockIdx >= 0) {
+                readerView.scrollToLineInUpperThird(match.lineIndex)
+            }
+        } else {
+            readerView.setSearchHighlight(
+                ReaderSearchHighlight(
+                    query = activeSearchQuery,
+                    caseSensitive = activeSearchCaseSensitive,
+                    activeBlockIndex = -1,
+                    activeOccurrenceInBlock = -1
+                )
+            )
+        }
+    }
+
+    private fun clearSearchState(closeBar: Boolean) {
+        searchJob?.cancel()
+        searchMatches = emptyList()
+        activeSearchMatchIndex = -1
+        activeSearchQuery = ""
+        readerView.setSearchHighlight(ReaderSearchHighlight.EMPTY)
+        if (closeBar) {
+            readerSearchBar.close(notifyCallback = false)
+        }
     }
 
     private fun launchSafeViewIntent(url: String) {
@@ -444,6 +735,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupDocumentChrome() {
         binding.backToWorkspaceButton.setOnClickListener { handleBackFromDocument() }
+
+        binding.searchButton.setOnClickListener { button ->
+            button.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            if (readerSearchBar.isOpen) {
+                clearSearchState(closeBar = true)
+            } else {
+                readerSearchBar.open()
+            }
+        }
+
+        binding.tocButton.setOnClickListener { button ->
+            button.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            showTableOfContentsSheet()
+        }
 
         binding.saveButton.setOnClickListener { button ->
             button.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -503,6 +808,10 @@ class MainActivity : AppCompatActivity() {
     private fun setupBackNavigation() {
         backCallback = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() {
+                if (activeDocument != null && readerSearchBar.isOpen) {
+                    clearSearchState(closeBar = true)
+                    return
+                }
                 if (activeDocument != null) {
                     handleBackFromDocument()
                     return
@@ -784,6 +1093,9 @@ class MainActivity : AppCompatActivity() {
         if (activeDocument != null) {
             flushActiveAnchorAsync()
         }
+        activeTocSheet?.dismiss()
+        activeTocSheet = null
+        clearSearchState(closeBar = true)
         recoveryDebounceJob?.cancel()
         statusUpdateJob?.cancel()
         readerRenderJob?.cancel()
@@ -806,11 +1118,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderScreenVisibility() {
-        val hasDoc = activeDocument != null
+        val doc = activeDocument
+        val hasDoc = doc != null
+        val showReadTools = hasDoc && currentMode == DocumentMode.READ
         binding.workspaceContainer.isVisible = !hasDoc
         binding.documentContainer.isVisible = hasDoc
         binding.backToWorkspaceButton.isVisible = hasDoc
-        binding.saveButton.isVisible = hasDoc
+        binding.searchButton.isVisible = showReadTools
+        binding.tocButton.isVisible = showReadTools
+        binding.saveButton.isVisible =
+            hasDoc && (currentMode == DocumentMode.EDIT || doc.isDirty || doc.uriString == null)
         binding.modeToggleButton.isVisible = hasDoc
         if (!hasDoc) {
             binding.titleText.setText(R.string.app_name)
@@ -825,12 +1142,17 @@ class MainActivity : AppCompatActivity() {
         } else {
             doc.displayName
         }
+        val showSave = currentMode == DocumentMode.EDIT || doc.isDirty || doc.uriString == null
+        binding.saveButton.isVisible = showSave
         binding.saveButton.alpha = if (doc.isDirty || doc.uriString == null) 1.0f else 0.55f
     }
 
     private fun updateDocumentModeUi(animate: Boolean, captureReaderAnchor: Boolean = true) {
         val doc = activeDocument ?: return
         val isRead = currentMode == DocumentMode.READ
+        binding.searchButton.isVisible = isRead
+        binding.tocButton.isVisible = isRead
+        binding.saveButton.isVisible = !isRead || doc.isDirty || doc.uriString == null
         binding.modeToggleButton.setText(if (isRead) R.string.mode_read else R.string.mode_edit)
         binding.modeToggleButton.contentDescription = getString(
             if (isRead) R.string.doc_switch_to_edit_cd else R.string.doc_switch_to_read_cd
@@ -841,6 +1163,9 @@ class MainActivity : AppCompatActivity() {
             hideKeyboard()
             renderDocumentIntoReader(doc)
         } else {
+            activeTocSheet?.dismiss()
+            activeTocSheet = null
+            clearSearchState(closeBar = true)
             readerRenderJob?.cancel()
             if (captureReaderAnchor) {
                 readerView.captureScrollAnchor()?.let { doc.lastAnchor = it }
@@ -891,14 +1216,50 @@ class MainActivity : AppCompatActivity() {
             ) {
                 return@launch
             }
-            readerView.submitBlocks(result.blocks, restoreAnchor = anchor)
+            readerView.submitBlocks(result.blocks, restoreAnchor = anchor, isReadOnly = readOnly)
             if (result.footer.isNotEmpty()) {
                 binding.engineStatusText.text = result.footer
             }
             if (result.usedFallback) {
                 showSnackbar(getString(R.string.doc_render_fallback_warning))
             }
+            if (pendingRestoreSearchOpen) {
+                val query = pendingRestoreSearchQuery
+                val cs = pendingRestoreSearchCaseSensitive
+                val savedIdx = pendingRestoreSearchActiveIndex
+                clearPendingSearchRestore()
+                readerSearchBar.open(
+                    initialQuery = query,
+                    initialCaseSensitive = cs,
+                    requestKeyboard = query.isEmpty(),
+                    notifyInitialQuery = false
+                )
+                if (query.isNotEmpty()) {
+                    runInDocumentSearch(
+                        query = query,
+                        caseSensitive = cs,
+                        immediate = true,
+                        scrollToMatch = false,
+                        preserveMatchIndex = savedIdx.takeIf { it >= 0 }
+                    )
+                }
+            } else if (readerSearchBar.isOpen && activeSearchQuery.isNotEmpty()) {
+                // Re-apply search highlights & block resolution if user opened search while blocks were parsing.
+                runInDocumentSearch(
+                    query = activeSearchQuery,
+                    caseSensitive = activeSearchCaseSensitive,
+                    immediate = true,
+                    scrollToMatch = false
+                )
+            }
         }
+    }
+
+    private fun clearPendingSearchRestore() {
+        pendingRestoreSearchOpen = false
+        pendingRestoreSearchQuery = ""
+        pendingRestoreSearchCaseSensitive = false
+        pendingRestoreSearchActiveIndex = -1
     }
 
     private fun parseBlocksAndFooter(
@@ -966,11 +1327,12 @@ class MainActivity : AppCompatActivity() {
         startUtf16: Int,
         beforeLenUtf16: Int,
         inserted: String,
-        fullFallbackText: String
+        fullFallbackText: String,
+        allowCoalesce: Boolean = true
     ) {
         val session = doc.session ?: return
         val incrementalOk = runCatching {
-            session.editUtf16(startUtf16, startUtf16 + beforeLenUtf16, inserted, allowCoalesce = true)
+            session.editUtf16(startUtf16, startUtf16 + beforeLenUtf16, inserted, allowCoalesce = allowCoalesce)
         }.isSuccess
         if (!incrementalOk) {
             runCatching {
@@ -1112,6 +1474,8 @@ class MainActivity : AppCompatActivity() {
             closeActiveDocumentToWorkspace()
             return
         }
+        readerSearchBar.clearInputFocus()
+        hideKeyboard()
         showTrackedDialog(
             MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.doc_unsaved_title)
@@ -1146,6 +1510,10 @@ class MainActivity : AppCompatActivity() {
     private fun closeActiveDocumentToWorkspace() {
         flushActiveAnchorAsync()
         hideKeyboard()
+        activeTocSheet?.dismiss()
+        activeTocSheet = null
+        clearPendingSearchRestore()
+        clearSearchState(closeBar = true)
         recoveryDebounceJob?.cancel()
         statusUpdateJob?.cancel()
         readerRenderJob?.cancel()
@@ -1190,6 +1558,10 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_DOCUMENT_MODE: String = "linum.document_mode"
         private const val KEY_READER_ZOOM_SCALE: String = "linum.reader_zoom_scale"
         private const val KEY_READER_ZOOM_LOADED: String = "linum.reader_zoom_loaded"
+        private const val KEY_SEARCH_OPEN: String = "linum.search_open"
+        private const val KEY_SEARCH_QUERY: String = "linum.search_query"
+        private const val KEY_SEARCH_CASE_SENSITIVE: String = "linum.search_case_sensitive"
+        private const val KEY_SEARCH_ACTIVE_INDEX: String = "linum.search_active_index"
         private const val KEY_ACTIVE_DOC_URI: String = "linum.active_doc_uri"
         private const val KEY_ACTIVE_DOC_NAME: String = "linum.active_doc_name"
         private const val KEY_ACTIVE_DOC_RECOVERY_KEY: String = "linum.active_doc_recovery_key"
@@ -1206,6 +1578,7 @@ class MainActivity : AppCompatActivity() {
 
         private const val RECOVERY_DEBOUNCE_MS: Long = 600L
         private const val STATUS_DEBOUNCE_MS: Long = 200L
+        private const val SEARCH_DEBOUNCE_MS: Long = 120L
 
         private val OPEN_DOCUMENT_MIME_TYPES: Array<String> = arrayOf(
             "text/markdown",

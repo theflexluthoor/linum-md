@@ -4,7 +4,12 @@
   <string name="mode_read">Чтение</string>
   <string name="mode_edit">Правка</string>
   <string name="doc_back_to_workspace_cd">Назад к файлам</string>
+  <string name="doc_search_cd">Поиск по документу</string>
+  <string name="doc_toc_cd">Оглавление</string>
   <string name="doc_save_cd">Сохранить документ (удержание – Сохранить как)</string>
+  <string name="doc_code_copied">Код скопирован в буфер обмена.</string>
+  <string name="doc_code_copy_failed">Блок кода слишком велик для копирования в буфер обмена.</string>
+  <string name="doc_task_readonly">Документ открыт только для чтения – сохраните копию для изменения задач.</string>
   <string name="doc_editor_hint">Начните писать в Markdown…</string>
   <string name="doc_title_unsaved">%1$s •</string>
   <string name="doc_saved_toast">Сохранено: %1$s</string>
