@@ -74,29 +74,30 @@ Run automatically on every CI and local verification pass (`cargo test --workspa
 
 ## 4. APK Size Profile (Debug vs Release R8)
 
-Measured directly from Gradle outputs (`./gradlew assembleDebug assembleRelease --no-daemon`, AGP `9.1.1`, R8 `isMinifyEnabled = true`, `isShrinkResources = true`, Rust `opt-level = "s"` + `lto = "fat"` + stripped symbols).
+Measured directly from Gradle outputs (`./gradlew assembleDebug bundleRelease --no-daemon` and `./gradlew assembleRelease -Plinum.splits.abi=true --no-daemon`, AGP `9.1.1`, R8 `isMinifyEnabled = true`, `isShrinkResources = true`, Rust `1.100.1` `opt-level = "s"` + `lto = "fat"` + stripped symbols).
 
-### 4.1. Total APK Footprint
+### 4.1. Total APK & AAB Footprint
 
 | Artifact | Total Size | Target (`3–6 MB` per ABI) | `INTERNET` Permission |
 |---|---|---|---|
-| `app-debug.apk` (universal, 3 ABIs) | **15,136,920 B** (`14.44 MiB`) | Dev build (unminified) | **Absent (`False`)** |
-| `app-release-unsigned.apk` (universal, all 3 ABIs) | **4,716,472 B** (`4.50 MiB`) | **Met even universally** | **Absent (`False`)** |
-| Estimated single-ABI Release APK (`arm64-v8a`) | **~2,823,824 B** (`~2.69 MiB`) | **Below 3 MiB** | **Absent (`False`)** |
-| Estimated single-ABI Release APK (`armeabi-v7a`) | **~2,414,072 B** (`~2.30 MiB`) | **Below 3 MiB** | **Absent (`False`)** |
-| Estimated single-ABI Release APK (`x86_64`) | **~2,914,592 B** (`~2.78 MiB`) | **Below 3 MiB** | **Absent (`False`)** |
+| `app-debug.apk` (universal, 3 ABIs) | **13,585,702 B** (`12.96 MiB`) | Dev build (unminified) | **Absent (`False`)** |
+| `app-universal-release-unsigned.apk` (all 3 ABIs) | **4,718,520 B** (`4.50 MiB`) | **Met even universally** | **Absent (`False`)** |
+| `app-arm64-v8a-release-unsigned.apk` (`-Plinum.splits.abi=true`) | **2,808,995 B** (`2.68 MiB`) | **Below 3 MiB** | **Absent (`False`)** |
+| `app-armeabi-v7a-release-unsigned.apk` (`-Plinum.splits.abi=true`) | **2,399,245 B** (`2.29 MiB`) | **Below 3 MiB** | **Absent (`False`)** |
+| `app-x86_64-release-unsigned.apk` (`-Plinum.splits.abi=true`) | **2,899,744 B** (`2.77 MiB`) | **Below 3 MiB** | **Absent (`False`)** |
+| `app-release.aab` (Google Play App Bundle, all 3 ABIs) | **5,122,281 B** (`4.88 MiB`) | **Play Store dynamic ABI delivery** | **Absent (`False`)** |
 
 ### 4.2. Component Breakdown (Release Universal APK – `4.50 MiB`)
 
 | APK Component | Uncompressed | Compressed in APK | Share of Release APK |
 |---|---:|---:|---:|
-| `classes.dex` (R8 minified) | 1,351,740 B (`1.29 MiB`) | 672,717 B (`657 KiB`) | 14.3% |
-| `resources.arsc` (shrunk) | 660,708 B (`645 KiB`) | 660,708 B (`645 KiB`) | 14.0% |
-| `res/` (vector drawables, layouts) | 479,450 B (`468 KiB`) | 241,670 B (`236 KiB`) | 5.1% |
-| `lib/arm64-v8a/liblinum_jni.so` | 1,105,816 B (`1.05 MiB`) | 1,105,816 B (`1.05 MiB`) | 23.4% |
-| `lib/armeabi-v7a/liblinum_jni.so` | 696,064 B (`680 KiB`) | 696,064 B (`680 KiB`) | 14.8% |
-| `lib/x86_64/liblinum_jni.so` | 1,196,584 B (`1.14 MiB`) | 1,196,584 B (`1.14 MiB`) | 25.4% |
-| Manifest, metadata, ZIP directory | 84,622 B (`83 KiB`) | 25,026 B (`24 KiB`) + ZIP overhead | 3.0% |
+| `classes.dex` (R8 minified) | 1,342,924 B (`1.28 MiB`) | 671,596 B (`656 KiB`) | 14.2% |
+| `resources.arsc` (shrunk) | 662,724 B (`647 KiB`) | 662,724 B (`647 KiB`) | 14.0% |
+| `res/` (vector drawables, layouts) | 480,186 B (`469 KiB`) | 242,022 B (`236 KiB`) | 5.1% |
+| `lib/arm64-v8a/liblinum_jni.so` | 1,105,416 B (`1.05 MiB`) | 1,105,416 B (`1.05 MiB`) | 23.4% |
+| `lib/armeabi-v7a/liblinum_jni.so` | 695,664 B (`679 KiB`) | 695,664 B (`679 KiB`) | 14.7% |
+| `lib/x86_64/liblinum_jni.so` | 1,196,168 B (`1.14 MiB`) | 1,196,168 B (`1.14 MiB`) | 25.4% |
+| Manifest, metadata, ZIP directory | 84,600 B (`83 KiB`) | 25,005 B (`24 KiB`) + ZIP overhead | 3.2% |
 
 Note: Native `.so` libraries are packaged uncompressed and page-aligned inside the APK (`extractNativeLibs = false` behavior on Android 6+) so Android maps `liblinum_jni.so` directly from the APK via `mmap` without copying files to internal storage on install.
 
