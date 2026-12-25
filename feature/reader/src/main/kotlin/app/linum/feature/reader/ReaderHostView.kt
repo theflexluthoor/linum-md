@@ -317,6 +317,23 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
     }
 
     /**
+     * Cancels any active pinch-to-zoom preview transform and stops active scroll momentum before
+     * leaving Reading mode so captured anchors reflect true committed layout.
+     */
+    fun prepareForModeExit() {
+        cancelActivePinchPreview()
+        recyclerView.stopScroll()
+    }
+
+    /**
+     * Cancels any pending deferred anchor restore before fresh blocks are submitted.
+     */
+    fun clearPendingAnchorRestore() {
+        cancelPendingScroll()
+        pendingAnchorRestore = null
+    }
+
+    /**
      * Captures the reader's current source-level [ScrollAnchor] from the topmost visible block,
      * or returns `null` when no blocks have been committed and laid out yet.
      */
@@ -488,13 +505,26 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
                     if (!v.isShown || v.width <= 0 || v.height <= 0) return
                     removeLayoutChangeListener(this)
                     if (blockIdx in currentBlocks.indices) {
-                        applyExactPostLayoutCorrection(blockIdx, blockFraction, targetY)
+                        val adjusted = applyExactPostLayoutCorrection(blockIdx, blockFraction, targetY)
+                        if (adjusted) {
+                            // Hand off to OnPreDrawListener now that RecyclerView is laid out so
+                            // frame 1 never draws at offset 0 before snapping to exactOffsetPx.
+                            scrollToAnchorInternal(
+                                anchor = anchor,
+                                focalViewportY = targetY,
+                                estimatedScaleRatio = 1.0f,
+                                explicitBlockIndex = blockIdx
+                            )
+                            return
+                        }
                     }
                     pendingAnchorRestore = null
                 }
             }
             pendingLayoutChangeListener = layoutListener
             recyclerView.addOnLayoutChangeListener(layoutListener)
+            // Guarantee a layout pass when becoming visible even if cached MeasureSpecs match.
+            recyclerView.requestLayout()
         }
     }
 
@@ -827,10 +857,24 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
 
         override fun onVisibilityChanged(changedView: View, visibility: Int) {
             super.onVisibilityChanged(changedView, visibility)
-            if (visibility != View.VISIBLE) {
+            if (visibility != View.VISIBLE || !isShown) {
                 interceptingPinch = false
                 touchStartedOnBadge = false
                 cancelActivePinchPreview()
+                return
+            }
+            val pending = pendingAnchorRestore
+            if (pending != null &&
+                currentBlocks.isNotEmpty() &&
+                recyclerView.isAttachedToWindow &&
+                recyclerView.width > 0 &&
+                recyclerView.height > 0
+            ) {
+                scrollToAnchorInternal(
+                    anchor = pending.anchor,
+                    focalViewportY = pending.focalViewportY,
+                    estimatedScaleRatio = 1.0f
+                )
             }
         }
 
