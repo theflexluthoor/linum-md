@@ -4,6 +4,7 @@
   <string name="mode_read">Reading</string>
   <string name="mode_edit">Editing</string>
   <string name="doc_back_to_workspace_cd">Back to workspace</string>
+  <string name="support_open_cd">Support the author</string>
   <string name="settings_open_cd">Settings</string>
   <string name="doc_search_cd">Find in document</string>
   <string name="doc_toc_cd">Table of contents</string>
@@ -22,6 +23,8 @@
   <string name="doc_pdf_table_truncated">Showing first %1$d of %2$d rows.</string>
   <string name="doc_code_copied">Code copied to clipboard.</string>
   <string name="doc_code_copy_failed">Code block is too large to copy to clipboard.</string>
+  <string name="support_link_copied">Support link copied to clipboard.</string>
+  <string name="support_link_copy_failed">Could not copy support link to clipboard.</string>
   <string name="doc_task_readonly">Document is read-only – save a copy to edit checkboxes.</string>
   <string name="doc_title_unsaved">%1$s •</string>
   <string name="doc_saved_toast">Saved: %1$s</string>

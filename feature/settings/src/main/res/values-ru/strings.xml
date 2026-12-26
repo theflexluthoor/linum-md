@@ -41,4 +41,12 @@
   <string name="settings_about_version_unavailable">Linum MD %1$s | Ядро Rust недоступно</string>
   <string name="settings_about_license">Лицензия: GNU GPL-3.0-or-later</string>
   <string name="settings_about_privacy">Полностью офлайн | Без доступа к сети | Без WebView\nВсе файлы остаются только на вашем устройстве.</string>
+
+  <string name="support_title">Поддержка</string>
+  <string name="support_headline">На проезд и кофе)</string>
+  <string name="support_link_cd">Открыть страницу поддержки %1$s в браузере</string>
+  <string name="support_action_open">Открыть</string>
+  <string name="support_action_copy">Скопировать</string>
+  <string name="support_action_copied">Скопировано</string>
+  <string name="support_disclaimer">(Linum MD полностью бесплатен – без рекламы, подписок и скрытых функций. Поддержка строго добровольная и доступна только из РФ через российские банки и СБП.)</string>
 </resources>

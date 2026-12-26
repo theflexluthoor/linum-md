@@ -18,6 +18,7 @@ internal data class SettingsThemePalette(
     @param:ColorInt val chromeSurface: Int,
     @param:ColorInt val chromeSurfaceContainer: Int,
     @param:ColorInt val chromePrimary: Int,
+    @param:ColorInt val chromeOnPrimary: Int,
     @param:ColorInt val chromePrimaryContainer: Int,
     @param:ColorInt val chromeOnPrimaryContainer: Int,
     @param:ColorInt val chromeOnSurface: Int,
@@ -43,6 +44,7 @@ internal data class SettingsThemePalette(
                     DesignR.color.linum_surface_container
                 ),
                 chromePrimary = resolveColor(context, MaterialR.attr.colorPrimary, DesignR.color.linum_primary),
+                chromeOnPrimary = resolveColor(context, MaterialR.attr.colorOnPrimary, DesignR.color.linum_on_primary),
                 chromePrimaryContainer = resolveColor(
                     context,
                     MaterialR.attr.colorPrimaryContainer,

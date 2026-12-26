@@ -1,6 +1,8 @@
 package app.linum.android
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -76,6 +78,8 @@ import app.linum.feature.settings.R as SettingsR
 import app.linum.feature.settings.SettingsCallbacks
 import app.linum.feature.settings.SettingsHostView
 import app.linum.feature.settings.SettingsUiState
+import app.linum.feature.settings.SupportCallbacks
+import app.linum.feature.settings.SupportHostView
 import app.linum.feature.workspace.FolderBreadcrumb
 import app.linum.feature.workspace.WorkspaceCallbacks
 import app.linum.feature.workspace.WorkspaceController
@@ -109,6 +113,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var workspaceController: WorkspaceController
     private lateinit var workspaceView: WorkspaceHostView
     private lateinit var settingsView: SettingsHostView
+    private lateinit var supportView: SupportHostView
     private lateinit var readerView: ReaderHostView
     private lateinit var editorView: EditorHostView
     private lateinit var editorFormatBar: EditorFormatBarView
@@ -118,6 +123,7 @@ class MainActivity : AppCompatActivity() {
 
     private var activeDocument: ActiveDocumentState? = null
     private var isSettingsOpen: Boolean = false
+    private var isSupportOpen: Boolean = false
     private var currentMode: DocumentMode = DocumentMode.READ
     private var currentPreferences: AppPreferences = AppPreferences()
     private var prefsLoaded: Boolean = false
@@ -282,6 +288,7 @@ class MainActivity : AppCompatActivity() {
         workspaceController = WorkspaceController(storage)
 
         isSettingsOpen = savedInstanceState?.getBoolean(KEY_SETTINGS_OPEN, false) ?: false
+        isSupportOpen = !isSettingsOpen && (savedInstanceState?.getBoolean(KEY_SUPPORT_OPEN, false) ?: false)
         currentMode = savedInstanceState
             ?.getString(KEY_DOCUMENT_MODE)
             ?.let { name -> DocumentMode.entries.firstOrNull { it.name == name } }
@@ -334,6 +341,7 @@ class MainActivity : AppCompatActivity() {
 
         setupWorkspaceView()
         setupSettingsView()
+        setupSupportView()
         setupReaderView()
         setupEditorView()
         surfaceCrossFade = SurfaceCrossFadeController(
@@ -346,6 +354,7 @@ class MainActivity : AppCompatActivity() {
         applyEdgeToEdgeInsets()
         setupBackNavigation()
         observeWorkspaceState()
+        renderScreenVisibility()
 
         if (!prefsLoaded) {
             prefsLoadJob = lifecycleScope.launch {
@@ -508,6 +517,7 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(KEY_SETTINGS_OPEN, isSettingsOpen)
+        outState.putBoolean(KEY_SUPPORT_OPEN, isSupportOpen)
         outState.putString(KEY_DOCUMENT_MODE, currentMode.name)
         outState.putInt(KEY_PREF_THEME, currentPreferences.theme.wireId)
         outState.putFloat(KEY_READER_ZOOM_SCALE, currentPreferences.zoom.clampedScale)
@@ -571,6 +581,7 @@ class MainActivity : AppCompatActivity() {
         pdfPrepareJob?.cancel()
         pdfExportJob?.cancel()
         surfaceCrossFade.cancel()
+        supportView.resetCopiedFeedback()
         editorView.dispose()
         val closingSession = activeDocument?.session
         activeDocument = null
@@ -749,6 +760,7 @@ class MainActivity : AppCompatActivity() {
     private fun openSettingsScreen() {
         if (activeDocument != null || isSettingsOpen) return
         openDocumentJob?.cancel()
+        isSupportOpen = false
         isSettingsOpen = true
         renderSettingsView()
         ensureAboutMetadataLoaded()
@@ -759,6 +771,55 @@ class MainActivity : AppCompatActivity() {
         if (!isSettingsOpen) return
         isSettingsOpen = false
         renderScreenVisibility()
+    }
+
+    private fun setupSupportView() {
+        supportView = SupportHostView(
+            container = binding.supportContainer,
+            supportUrl = BuildConfig.SUPPORT_URL,
+            callbacks = object : SupportCallbacks {
+                override fun onOpenSupportLink(url: String) = launchSafeViewIntent(url)
+
+                override fun onCopySupportLink(url: String) = copySupportLinkToClipboard(url)
+            }
+        )
+        if (!supportView.isAvailable) {
+            isSupportOpen = false
+        }
+    }
+
+    private fun openSupportScreen() {
+        if (activeDocument != null || isSupportOpen || !supportView.isAvailable) return
+        openDocumentJob?.cancel()
+        isSettingsOpen = false
+        isSupportOpen = true
+        renderScreenVisibility()
+    }
+
+    private fun closeSupportScreen() {
+        if (!isSupportOpen) return
+        supportView.resetCopiedFeedback()
+        isSupportOpen = false
+        renderScreenVisibility()
+    }
+
+    private fun copySupportLinkToClipboard(url: String) {
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        if (clipboard == null) {
+            showSnackbar(getString(R.string.support_link_copy_failed))
+            return
+        }
+        try {
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText(getString(SettingsR.string.support_title), url)
+            )
+            supportView.showCopiedFeedback()
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+                showSnackbar(getString(R.string.support_link_copied))
+            }
+        } catch (_: RuntimeException) {
+            showSnackbar(getString(R.string.support_link_copy_failed))
+        }
     }
 
     private fun ensureAboutMetadataLoaded() {
@@ -1279,11 +1340,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupDocumentChrome() {
         binding.backToWorkspaceButton.setOnClickListener {
-            if (activeDocument != null) {
-                handleBackFromDocument()
-            } else if (isSettingsOpen) {
-                closeSettingsScreen()
+            when {
+                activeDocument != null -> handleBackFromDocument()
+                isSettingsOpen -> closeSettingsScreen()
+                isSupportOpen -> closeSupportScreen()
             }
+        }
+
+        binding.supportButton.setOnClickListener { button ->
+            button.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            openSupportScreen()
         }
 
         binding.settingsButton.setOnClickListener { button ->
@@ -1346,6 +1412,10 @@ class MainActivity : AppCompatActivity() {
                     closeSettingsScreen()
                     return
                 }
+                if (isSupportOpen) {
+                    closeSupportScreen()
+                    return
+                }
                 val activeFolder = workspaceController.state.value.activeFolder
                 if (activeFolder != null && activeFolder.canNavigateUp) {
                     lifecycleScope.launch { workspaceController.navigateUpInFolder() }
@@ -1357,7 +1427,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateBackCallbackEnabled() {
         val canNavigateUpFolder = workspaceController.state.value.activeFolder?.canNavigateUp == true
-        backCallback.isEnabled = (activeDocument != null || isSettingsOpen || canNavigateUpFolder)
+        backCallback.isEnabled = (activeDocument != null || isSettingsOpen || isSupportOpen || canNavigateUpFolder)
     }
 
     private fun observeWorkspaceState() {
@@ -1391,6 +1461,7 @@ class MainActivity : AppCompatActivity() {
             )
             workspaceView.applyInsets(safeInsets.left, safeInsets.right, bottomInset)
             settingsView.applyInsets(safeInsets.left, safeInsets.right, bottomInset)
+            supportView.applyInsets(safeInsets.left, safeInsets.right, bottomInset)
             binding.documentContainer.updatePadding(
                 left = safeInsets.left,
                 right = safeInsets.right,
@@ -1627,6 +1698,8 @@ class MainActivity : AppCompatActivity() {
             flushActiveAnchorAsync()
         }
         isSettingsOpen = false
+        isSupportOpen = false
+        supportView.resetCopiedFeedback()
         activeTocSheet?.dismiss()
         activeTocSheet = null
         activePopupMenu?.dismiss()
@@ -1660,8 +1733,9 @@ class MainActivity : AppCompatActivity() {
         val doc = activeDocument
         val hasDoc = doc != null
         val showSettings = !hasDoc && isSettingsOpen
-        val showWorkspace = !hasDoc && !showSettings
-        val showBackArrow = hasDoc || showSettings
+        val showSupport = !hasDoc && !showSettings && isSupportOpen && supportView.isAvailable
+        val showWorkspace = !hasDoc && !showSettings && !showSupport
+        val showBackArrow = hasDoc || showSettings || showSupport
         val showReadTools = hasDoc && currentMode == DocumentMode.READ
         binding.workspaceContainer.isVisible = showWorkspace
         binding.settingsContainer.isVisible = showSettings
@@ -1669,8 +1743,14 @@ class MainActivity : AppCompatActivity() {
         if (ViewCompat.getAccessibilityPaneTitle(binding.settingsContainer)?.toString() != targetSettingsPaneTitle) {
             ViewCompat.setAccessibilityPaneTitle(binding.settingsContainer, targetSettingsPaneTitle)
         }
+        binding.supportContainer.isVisible = showSupport
+        val targetSupportPaneTitle = if (showSupport) getString(SettingsR.string.support_title) else null
+        if (ViewCompat.getAccessibilityPaneTitle(binding.supportContainer)?.toString() != targetSupportPaneTitle) {
+            ViewCompat.setAccessibilityPaneTitle(binding.supportContainer, targetSupportPaneTitle)
+        }
         binding.documentContainer.isVisible = hasDoc
         binding.backToWorkspaceButton.isVisible = showBackArrow
+        binding.supportButton.isVisible = showWorkspace && supportView.isAvailable
         binding.settingsButton.isVisible = showWorkspace
         binding.searchButton.isVisible = showReadTools
         binding.tocButton.isVisible = showReadTools
@@ -1679,6 +1759,7 @@ class MainActivity : AppCompatActivity() {
         binding.modeToggleButton.isVisible = hasDoc
         when {
             showSettings -> binding.titleText.setText(SettingsR.string.settings_title)
+            showSupport -> binding.titleText.setText(SettingsR.string.support_title)
             showWorkspace -> binding.titleText.setText(R.string.app_name)
         }
         // Align "Linum MD" with the 20 dp page margin (2 dp topBar padding + 18 dp marginStart)
@@ -2513,6 +2594,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val KEY_SETTINGS_OPEN: String = "linum.settings_open"
+        private const val KEY_SUPPORT_OPEN: String = "linum.support_open"
         private const val KEY_DOCUMENT_MODE: String = "linum.document_mode"
         private const val KEY_PREF_THEME: String = "linum.pref_theme"
         private const val KEY_READER_ZOOM_SCALE: String = "linum.reader_zoom_scale"

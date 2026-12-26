@@ -1,4 +1,5 @@
 import java.io.StringReader
+import java.util.Locale
 import java.util.Properties
 import org.gradle.api.GradleException
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
@@ -73,12 +74,77 @@ val configuredVersionCode = providers.gradleProperty("linum.versionCode")
         }
         parsed
     }
-    .getOrElse(1)
+    .getOrElse(2)
 
 val configuredVersionName = providers.gradleProperty("linum.versionName")
     .map { it.trim() }
     .filter { it.isNotEmpty() }
-    .getOrElse("0.1.0")
+    .getOrElse("1.0.0")
+
+val configuredSupportUrl = providers.gradleProperty("linum.supportUrl")
+    .map { raw ->
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return@map ""
+        val forbiddenChars = "\"\\<>{}|^`"
+        if (!trimmed.startsWith("https://", ignoreCase = true) ||
+            !trimmed.all { ch -> ch in '\u0021'..'\u007E' && ch !in forbiddenChars }
+        ) {
+            throw GradleException(
+                "Invalid linum.supportUrl: must be a printable ASCII https:// URL without quotes, backslashes, or spaces"
+            )
+        }
+        var idx = 0
+        while (idx + 2 < trimmed.length) {
+            if (trimmed[idx] == '%') {
+                val decoded = trimmed.substring(idx + 1, idx + 3).toIntOrNull(16)
+                if (decoded != null && (decoded <= 0x1F || decoded == 0x7F)) {
+                    throw GradleException("Invalid linum.supportUrl: percent-encoded control bytes are forbidden")
+                }
+            }
+            idx += 1
+        }
+        val afterScheme = trimmed.substring(8)
+        val authorityEnd = afterScheme.indexOfAny(charArrayOf('/', '?', '#'))
+            .let { if (it < 0) afterScheme.length else it }
+        val authority = afterScheme.substring(0, authorityEnd)
+        val rest = afterScheme.substring(authorityEnd)
+        if (authority.isEmpty() || '@' in authority) {
+            throw GradleException("Invalid linum.supportUrl: authority must be non-empty and must not contain '@'")
+        }
+        val firstColon = authority.indexOf(':')
+        val hostPart: String
+        val portSuffix: String
+        if (firstColon >= 0) {
+            if (authority.indexOf(':', firstColon + 1) >= 0) {
+                throw GradleException("Invalid linum.supportUrl: malformed authority")
+            }
+            hostPart = authority.substring(0, firstColon)
+            val portStr = authority.substring(firstColon + 1)
+            val port = if (portStr.length in 1..5 && portStr.all { it in '0'..'9' }) portStr.toIntOrNull() else null
+            if (port == null || port !in 1..65535) {
+                throw GradleException("Invalid linum.supportUrl: port must be in 1..65535")
+            }
+            portSuffix = ":$port"
+        } else {
+            hostPart = authority
+            portSuffix = ""
+        }
+        val labels = hostPart.split('.')
+        val validLabels = hostPart.length in 1..253 &&
+            labels.size >= 2 &&
+            labels.all { label ->
+                label.length in 1..63 &&
+                    label.first().let { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' } &&
+                    label.last().let { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' } &&
+                    label.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' }
+            } &&
+            labels.last().let { tld -> tld.length >= 2 && !tld.all { it in '0'..'9' } }
+        if (!validLabels) {
+            throw GradleException("Invalid linum.supportUrl: missing valid public DNS host")
+        }
+        "https://${hostPart.lowercase(Locale.ROOT)}$portSuffix$rest"
+    }
+    .getOrElse("")
 
 val configuredRustAbis = providers.gradleProperty("linum.rust.targets")
     .orElse("arm64-v8a,armeabi-v7a,x86_64")
@@ -88,10 +154,15 @@ val configuredRustAbis = providers.gradleProperty("linum.rust.targets")
 android {
     namespace = "app.linum.android"
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "io.github.theflexluthoor.linum"
         versionCode = configuredVersionCode
         versionName = configuredVersionName
+        buildConfigField("String", "SUPPORT_URL", "\"$configuredSupportUrl\"")
     }
 
     // Required for F-Droid reproducible builds: omit Google's encrypted dependency metadata blob.

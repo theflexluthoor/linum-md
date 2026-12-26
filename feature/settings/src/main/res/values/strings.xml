@@ -41,4 +41,12 @@
   <string name="settings_about_version_unavailable">Linum MD %1$s | Rust Core unavailable</string>
   <string name="settings_about_license">License: GNU GPL-3.0-or-later</string>
   <string name="settings_about_privacy">Offline-first | Zero network permissions | Zero WebView\nAll files stay locally on your device.</string>
+
+  <string name="support_title">Support</string>
+  <string name="support_headline">For coffee and a commute)</string>
+  <string name="support_link_cd">Open support page %1$s in browser</string>
+  <string name="support_action_open">Open</string>
+  <string name="support_action_copy">Copy link</string>
+  <string name="support_action_copied">Copied</string>
+  <string name="support_disclaimer">(Linum MD is completely free – no ads, subscriptions, or paywalls. Support is strictly voluntary and available from Russia only via Russian domestic banks and SBP.)</string>
 </resources>
