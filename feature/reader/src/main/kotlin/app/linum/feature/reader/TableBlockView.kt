@@ -15,6 +15,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import androidx.core.graphics.withSave
 import androidx.core.graphics.withTranslation
 import androidx.core.view.ViewCompat
 import app.linum.core.model.ColumnWidthPreference
@@ -282,7 +283,9 @@ internal class TableBlockView(
                     }
                     val cellLayout = cellLayouts.getOrNull(idx)
                     if (cellLayout != null) {
-                        canvas.withTranslation(x + cellPadH, y + cellPadV) {
+                        canvas.withSave {
+                            clipRect(x, y, x + colW, y + rowH)
+                            translate(x + cellPadH, y + cellPadV)
                             cellLayout.draw(this)
                         }
                     }

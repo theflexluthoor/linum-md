@@ -107,6 +107,8 @@ internal class ReaderBlockAdapter(
         is RenderBlock.ThematicBreak -> TYPE_THEMATIC_BREAK
 
         is RenderBlock.Table -> TYPE_TABLE_BLOCK
+
+        is RenderBlock.MathBlock -> TYPE_MATH_BLOCK
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
@@ -134,6 +136,11 @@ internal class ReaderBlockAdapter(
             TYPE_TABLE_BLOCK -> {
                 val view = TableBlockView(ctx, palette, onLinkTapped).apply { layoutParams = lp }
                 TableBlockHolder(view)
+            }
+
+            TYPE_MATH_BLOCK -> {
+                val view = MathBlockView(ctx, palette).apply { layoutParams = lp }
+                MathBlockHolder(view)
             }
 
             else -> error("Unknown reader block viewType: $viewType")
@@ -173,6 +180,14 @@ internal class ReaderBlockAdapter(
             )
 
             is ThematicBreakHolder -> holder.view.bind(columnWidth)
+
+            is MathBlockHolder -> holder.view.bind(
+                block = block as RenderBlock.MathBlock,
+                zoom = currentZoom,
+                searchHighlight = searchHighlight,
+                isActiveMatchBlock = isActiveMatch,
+                columnWidth = columnWidth
+            )
         }
     }
 
@@ -184,12 +199,14 @@ internal class ReaderBlockAdapter(
     private class CodeBlockHolder(val view: CodeBlockView) : RecyclerView.ViewHolder(view)
     private class TableBlockHolder(val view: TableBlockView) : RecyclerView.ViewHolder(view)
     private class ThematicBreakHolder(val view: ThematicBreakView) : RecyclerView.ViewHolder(view)
+    private class MathBlockHolder(val view: MathBlockView) : RecyclerView.ViewHolder(view)
 
     companion object {
         private const val TYPE_TEXT_BLOCK = 1
         private const val TYPE_CODE_BLOCK = 2
         private const val TYPE_THEMATIC_BREAK = 3
         private const val TYPE_TABLE_BLOCK = 4
+        private const val TYPE_MATH_BLOCK = 5
         private const val PAYLOAD_ZOOM = "zoom"
         private const val PAYLOAD_DISPLAY_PREFS = "display_prefs"
         private const val PAYLOAD_SEARCH = "search"

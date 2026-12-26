@@ -41,6 +41,9 @@ internal object ReaderSpanBuilder {
 
         val builder = SpannableStringBuilder(text)
         val len = text.length
+        val activeOrd = if (isActiveMatchBlock) searchHighlight.activeOccurrenceInBlock else -1
+        val highlightAllActive = isActiveMatchBlock && activeOrd !in searchRanges.indices
+        val mathIntervals = ArrayList<IntRange>()
 
         for (span in spans) {
             val start = span.startUtf16.coerceIn(0, len)
@@ -94,33 +97,99 @@ internal object ReaderSpanBuilder {
                     )
                     builder.setSpan(UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
-            }
-        }
 
-        if (searchRanges.isNotEmpty()) {
-            val activeOrd = if (isActiveMatchBlock) searchHighlight.activeOccurrenceInBlock else -1
-            val highlightAllActive = isActiveMatchBlock && activeOrd !in searchRanges.indices
-            for (idx in searchRanges.indices) {
-                val range = searchRanges[idx]
-                val start = range.first.coerceIn(0, len)
-                val end = (range.last + 1).coerceIn(start, len)
-                if (start < end) {
-                    val isActiveSpan = highlightAllActive || (isActiveMatchBlock && idx == activeOrd)
-                    val bgColor = if (isActiveSpan) palette.docSearchHighlightActive else palette.docSearchHighlight
-                    builder.setSpan(BackgroundColorSpan(bgColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    if (isActiveSpan) {
-                        // Guarantee WCAG AA+ contrast for active matches even inside links and blockquotes.
-                        builder.setSpan(
-                            ForegroundColorSpan(palette.docText),
-                            start,
-                            end,
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                        )
+                InlineStyle.MATH -> {
+                    val ast = span.mathAst ?: continue
+                    mathIntervals.add(start until end)
+                    var mathBg: Int? = null
+                    var mathInk: Int? = null
+                    for (idx in searchRanges.indices) {
+                        val r = searchRanges[idx]
+                        if (r.first < end && (r.last + 1) > start) {
+                            val isActive = highlightAllActive || (isActiveMatchBlock && idx == activeOrd)
+                            if (isActive) {
+                                mathBg = palette.docSearchHighlightActive
+                                mathInk = palette.docText
+                                break
+                            } else if (mathBg == null) {
+                                mathBg = palette.docSearchHighlight
+                            }
+                        }
                     }
+                    builder.setSpan(
+                        InlineMathSpan(ast = ast, highlightBgColor = mathBg, inkColorOverride = mathInk),
+                        start,
+                        end,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
                 }
             }
         }
 
+        if (searchRanges.isNotEmpty()) {
+            for (idx in searchRanges.indices) {
+                val range = searchRanges[idx]
+                val rawStart = range.first.coerceIn(0, len)
+                val rawEnd = (range.last + 1).coerceIn(rawStart, len)
+                if (rawStart >= rawEnd) continue
+                val isActiveSpan = highlightAllActive || (isActiveMatchBlock && idx == activeOrd)
+                val bgColor = if (isActiveSpan) palette.docSearchHighlightActive else palette.docSearchHighlight
+                // Subtract InlineMathSpan ranges so InlineMathSpan is the sole background/ink painter for math.
+                applyNonMathSearchHighlight(builder, rawStart, rawEnd, mathIntervals, bgColor, isActiveSpan, palette)
+            }
+        }
+
         return builder
+    }
+
+    private fun applyNonMathSearchHighlight(
+        builder: SpannableStringBuilder,
+        rangeStart: Int,
+        rangeEnd: Int,
+        mathIntervals: List<IntRange>,
+        bgColor: Int,
+        isActiveSpan: Boolean,
+        palette: ReaderThemePalette
+    ) {
+        if (mathIntervals.isEmpty()) {
+            attachSearchSpans(builder, rangeStart, rangeEnd, bgColor, isActiveSpan, palette)
+            return
+        }
+        var cursor = rangeStart
+        for (math in mathIntervals) {
+            val mathStart = math.first
+            val mathEnd = math.last + 1
+            if (mathEnd <= cursor) continue
+            if (mathStart >= rangeEnd) break
+            if (mathStart > cursor) {
+                attachSearchSpans(builder, cursor, mathStart, bgColor, isActiveSpan, palette)
+            }
+            cursor = maxOf(cursor, mathEnd)
+            if (cursor >= rangeEnd) return
+        }
+        if (cursor < rangeEnd) {
+            attachSearchSpans(builder, cursor, rangeEnd, bgColor, isActiveSpan, palette)
+        }
+    }
+
+    private fun attachSearchSpans(
+        builder: SpannableStringBuilder,
+        start: Int,
+        end: Int,
+        bgColor: Int,
+        isActiveSpan: Boolean,
+        palette: ReaderThemePalette
+    ) {
+        if (start >= end) return
+        builder.setSpan(BackgroundColorSpan(bgColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (isActiveSpan) {
+            // Guarantee WCAG AA+ contrast for active matches even inside links and blockquotes.
+            builder.setSpan(
+                ForegroundColorSpan(palette.docText),
+                start,
+                end,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
     }
 }

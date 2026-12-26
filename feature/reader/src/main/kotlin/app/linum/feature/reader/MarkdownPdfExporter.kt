@@ -191,6 +191,8 @@ object MarkdownPdfExporter {
             color = COLOR_PAPER_WHITE
         }
         private val checkboxRect = RectF()
+        private val mathMeasurer = AndroidMathTextMeasurer()
+        private val mathPainter = MathCanvasPainter()
 
         private var activePage: PdfDocument.Page? = null
         private var cursorY: Float = MarkdownPdfLayoutMath.CONTENT_TOP_PT
@@ -213,6 +215,7 @@ object MarkdownPdfExporter {
                     is RenderBlock.CodeBlock -> renderCodeBlock(block)
                     is RenderBlock.ThematicBreak -> renderThematicBreak()
                     is RenderBlock.Table -> renderTable(block)
+                    is RenderBlock.MathBlock -> renderMathBlock(block)
                 }
             }
         }
@@ -564,6 +567,94 @@ object MarkdownPdfExporter {
             cursorY = y + 8.75f
         }
 
+        private fun renderMathBlock(block: RenderBlock.MathBlock) {
+            applyTopSpacing(8f)
+            val box = MathLayoutEngine.layout(
+                node = block.ast,
+                baseFontSize = MarkdownPdfLayoutMath.BODY_TEXT_PT * 1.08f,
+                isDisplay = true,
+                measurer = mathMeasurer
+            )
+            val maxW = MarkdownPdfLayoutMath.CONTENT_WIDTH_PT
+            val verticalPad = 4f
+            val maxH = (MarkdownPdfLayoutMath.CONTENT_HEIGHT_PT - verticalPad * 2f).coerceAtLeast(1f)
+            val widthScale = if (box.width > maxW && box.width > 0f) maxW / box.width else 1.0f
+            val heightScale = if (box.height > maxH && box.height > 0f) maxH / box.height else 1.0f
+            val fitScale = minOf(widthScale, heightScale).coerceAtLeast(0.40f)
+            val scaledW = box.width * fitScale
+            val scaledH = box.height * fitScale
+            val originX = MarkdownPdfLayoutMath.MARGIN_H_PT + ((maxW - scaledW) / 2f).coerceAtLeast(0f)
+
+            if (scaledH <= maxH) {
+                if (cursorY + scaledH + verticalPad * 2f > MarkdownPdfLayoutMath.CONTENT_BOTTOM_PT &&
+                    cursorY > MarkdownPdfLayoutMath.CONTENT_TOP_PT + 0.5f
+                ) {
+                    if (!startNewPage()) return
+                }
+                val topY = cursorY + verticalPad
+                currentCanvas().withSave {
+                    clipRect(
+                        MarkdownPdfLayoutMath.MARGIN_H_PT,
+                        MarkdownPdfLayoutMath.CONTENT_TOP_PT,
+                        MarkdownPdfLayoutMath.MARGIN_H_PT + maxW,
+                        MarkdownPdfLayoutMath.CONTENT_BOTTOM_PT
+                    )
+                    translate(originX, topY)
+                    if (fitScale < 1.0f) {
+                        scale(fitScale, fitScale)
+                    }
+                    mathPainter.draw(
+                        canvas = this,
+                        box = box,
+                        originX = 0f,
+                        baselineY = box.ascent,
+                        inkColor = COLOR_INK_BLACK
+                    )
+                }
+                cursorY = (topY + scaledH + verticalPad + 6f).coerceAtMost(MarkdownPdfLayoutMath.CONTENT_BOTTOM_PT)
+                return
+            }
+
+            // Extremely tall multi-row equation (> full page even at minimum readable scale):
+            // paginate vertically across pages so content is never silently truncated.
+            if (cursorY > MarkdownPdfLayoutMath.CONTENT_TOP_PT + 0.5f) {
+                if (!startNewPage()) return
+            }
+            var drawnH = 0f
+            while (drawnH < scaledH - 0.5f) {
+                if (isCancelled()) throw CancellationException("PDF export cancelled")
+                if (truncatedAtPageLimit) return
+                val availH = (MarkdownPdfLayoutMath.CONTENT_BOTTOM_PT - cursorY - verticalPad).coerceAtLeast(1f)
+                val sliceH = (scaledH - drawnH).coerceAtMost(availH)
+                val sliceTopY = cursorY + if (drawnH == 0f) verticalPad else 0f
+                currentCanvas().withSave {
+                    clipRect(
+                        MarkdownPdfLayoutMath.MARGIN_H_PT,
+                        sliceTopY,
+                        MarkdownPdfLayoutMath.MARGIN_H_PT + maxW,
+                        (sliceTopY + sliceH).coerceAtMost(MarkdownPdfLayoutMath.CONTENT_BOTTOM_PT)
+                    )
+                    translate(originX, sliceTopY - drawnH)
+                    if (fitScale < 1.0f) {
+                        scale(fitScale, fitScale)
+                    }
+                    mathPainter.draw(
+                        canvas = this,
+                        box = box,
+                        originX = 0f,
+                        baselineY = box.ascent,
+                        inkColor = COLOR_INK_BLACK
+                    )
+                }
+                drawnH += sliceH
+                cursorY = (sliceTopY + sliceH).coerceAtMost(MarkdownPdfLayoutMath.CONTENT_BOTTOM_PT)
+                if (drawnH < scaledH - 0.5f) {
+                    if (!startNewPage()) return
+                }
+            }
+            cursorY = (cursorY + 6f).coerceAtMost(MarkdownPdfLayoutMath.CONTENT_BOTTOM_PT)
+        }
+
         private fun renderTable(block: RenderBlock.Table) {
             val cols = block.columnCount
             if (cols <= 0 || block.rowCount <= 0) return
@@ -862,6 +953,16 @@ object MarkdownPdfExporter {
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                         )
                         builder.setSpan(UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+
+                    InlineStyle.MATH -> {
+                        val ast = span.mathAst ?: continue
+                        builder.setSpan(
+                            InlineMathSpan(ast = ast, highlightBgColor = null, inkColorOverride = null),
+                            start,
+                            end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
                     }
                 }
             }

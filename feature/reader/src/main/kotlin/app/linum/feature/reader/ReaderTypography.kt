@@ -24,6 +24,9 @@ object ReaderTypography {
     const val CODE_BOTTOM_SPACING_DP: Float = 12f
     const val TABLE_TOP_SPACING_DP: Float = 10f
     const val TABLE_BOTTOM_SPACING_DP: Float = 14f
+    const val MATH_TOP_SPACING_DP: Float = 8f
+    const val MATH_BOTTOM_SPACING_DP: Float = 12f
+    const val MATH_DISPLAY_SCALE_FACTOR: Float = 1.12f
     const val THEMATIC_BREAK_SPACING_DP: Float = 14f
 
     /**
@@ -57,6 +60,11 @@ object ReaderTypography {
     fun codeTextSp(zoom: ZoomState): Float = bodyTextSp(zoom) * CODE_SCALE_FACTOR
 
     /**
+     * Returns the scaled base font size in `sp` for display-mode LaTeX mathematical blocks.
+     */
+    fun mathDisplayTextSp(zoom: ZoomState): Float = bodyTextSp(zoom) * MATH_DISPLAY_SCALE_FACTOR
+
+    /**
      * Returns `(topPaddingDp, bottomPaddingDp)` vertical rhythm for a [RenderBlock].
      */
     fun verticalSpacingDp(block: RenderBlock): Pair<Float, Float> = when (block) {
@@ -78,6 +86,8 @@ object ReaderTypography {
         is RenderBlock.ThematicBreak -> THEMATIC_BREAK_SPACING_DP to THEMATIC_BREAK_SPACING_DP
 
         is RenderBlock.Table -> TABLE_TOP_SPACING_DP to TABLE_BOTTOM_SPACING_DP
+
+        is RenderBlock.MathBlock -> MATH_TOP_SPACING_DP to MATH_BOTTOM_SPACING_DP
     }
 
     /**
