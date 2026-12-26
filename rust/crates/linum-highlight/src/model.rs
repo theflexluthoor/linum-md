@@ -43,6 +43,10 @@ pub enum TokenKind {
     MarkupPunctuation = 17,
     /// Inline or multi-line HTML tags and comments (`<br/>`, `<!-- ... -->`).
     HtmlTag = 18,
+    /// LaTeX math delimiter (`$`, `$$`).
+    MathDelimiter = 19,
+    /// LaTeX math expression body inside `$...$` or `$$...$$`.
+    MathContent = 20,
 }
 
 impl TokenKind {
@@ -67,6 +71,8 @@ impl TokenKind {
             16 => Some(Self::TableDelimiter),
             17 => Some(Self::MarkupPunctuation),
             18 => Some(Self::HtmlTag),
+            19 => Some(Self::MathDelimiter),
+            20 => Some(Self::MathContent),
             _ => None,
         }
     }
@@ -105,6 +111,8 @@ pub enum LineState {
     },
     /// Inside an unclosed multi-line HTML comment (`<!-- ... -->`).
     InHtmlComment,
+    /// Inside an unclosed multi-line display LaTeX math block (`$$ ... $$`).
+    InMathBlock,
 }
 
 /// A highlighted span addressed in UTF-16 code unit offsets within a single line.

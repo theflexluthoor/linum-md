@@ -56,6 +56,10 @@ const LINE_ATOMS: &[&str] = &[
     "привет_мир ",
     "~~strike~~ ",
     "`code` ",
+    "$x^2$ ",
+    "$$",
+    "$$a + b$$ ",
+    "$100 ",
     "[label](https://linum.app) ",
     "<https://linum.app> ",
     "<span>",
@@ -113,6 +117,7 @@ fn fuzz_state_scanner_equivalence_and_utf16_boundaries() {
     let states = [
         LineState::Normal,
         LineState::InHtmlComment,
+        LineState::InMathBlock,
         LineState::InCodeFence {
             marker: linum_highlight::FenceMarker::Backtick,
             len: 3,

@@ -419,4 +419,51 @@ mod tests {
             }]
         );
     }
+
+    #[test]
+    fn highlights_inline_and_multiline_latex_math_without_false_currency_matches() {
+        let inline = "Energy $E = mc^2$ costs $5 and $10.";
+        let spans = highlight_line(inline);
+        assert_strictly_ascending_non_overlapping(inline, &spans);
+        assert_eq!(
+            spans,
+            vec![
+                HighlightSpan {
+                    start_utf16: 7,
+                    end_utf16: 8,
+                    kind: TokenKind::MathDelimiter,
+                },
+                HighlightSpan {
+                    start_utf16: 8,
+                    end_utf16: 16,
+                    kind: TokenKind::MathContent,
+                },
+                HighlightSpan {
+                    start_utf16: 16,
+                    end_utf16: 17,
+                    kind: TokenKind::MathDelimiter,
+                },
+            ]
+        );
+
+        // Multi-line $$ block transitions Normal -> InMathBlock -> Normal.
+        let (s0, st0) = highlight_line_with_state("$$", LineState::Normal);
+        assert_eq!(st0, LineState::InMathBlock);
+        assert_eq!(s0[0].kind, TokenKind::MathDelimiter);
+
+        let (s1, st1) = highlight_line_with_state(r"\frac{a}{b}", st0);
+        assert_eq!(st1, LineState::InMathBlock);
+        assert_eq!(s1[0].kind, TokenKind::MathContent);
+
+        let (s2, st2) = highlight_line_with_state("$$", st1);
+        assert_eq!(st2, LineState::Normal);
+        assert_eq!(s2[0].kind, TokenKind::MathDelimiter);
+
+        // Single-line display math stays Normal.
+        let (single_spans, single_state) =
+            highlight_line_with_state("$$a + b$$", LineState::Normal);
+        assert_eq!(single_state, LineState::Normal);
+        assert_eq!(single_spans.len(), 3);
+        assert_eq!(single_spans[1].kind, TokenKind::MathContent);
+    }
 }

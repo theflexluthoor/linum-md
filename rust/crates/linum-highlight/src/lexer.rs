@@ -28,9 +28,18 @@ pub fn scan_line_state(line: &str, entry_state: LineState) -> LineState {
             }
             highlight_inside_html_comment_into(trimmed, &mut NoopSink)
         }
+        LineState::InMathBlock => {
+            if !trimmed.contains("$$") {
+                return LineState::InMathBlock;
+            }
+            highlight_inside_math_block_into(trimmed, &mut NoopSink)
+        }
         LineState::Normal => {
             if let Some((marker, len, _)) = parse_opening_fence(trimmed) {
                 return LineState::InCodeFence { marker, len };
+            }
+            if parse_opening_math_block(trimmed).is_some() {
+                return highlight_normal_line_into(trimmed, &mut NoopSink);
             }
             // Fast path: `InHtmlComment` can only be entered if `"<!--"` occurs on this line.
             if !trimmed.contains("<!--") {
@@ -75,6 +84,7 @@ pub(crate) fn highlight_line_into(
             highlight_inside_code_fence_into(trimmed, marker, len, &mut sink)
         }
         LineState::InHtmlComment => highlight_inside_html_comment_into(trimmed, &mut sink),
+        LineState::InMathBlock => highlight_inside_math_block_into(trimmed, &mut sink),
         LineState::Normal => highlight_normal_line_into(trimmed, &mut sink),
     }
 }
@@ -119,6 +129,33 @@ fn highlight_inside_html_comment_into<S: SpanSink>(trimmed: &str, sink: &mut S) 
     LineState::InHtmlComment
 }
 
+fn highlight_inside_math_block_into<S: SpanSink>(trimmed: &str, sink: &mut S) -> LineState {
+    if let Some(close_byte) = find_unescaped_double_dollar(trimmed) {
+        let after_delim_utf16 = if sink.is_collecting() {
+            let content_utf16 = trimmed[..close_byte].encode_utf16().count();
+            if content_utf16 > 0 {
+                sink.push(0, content_utf16, TokenKind::MathContent);
+            }
+            sink.push(content_utf16, content_utf16 + 2, TokenKind::MathDelimiter);
+            content_utf16 + 2
+        } else {
+            0
+        };
+        return scan_inline_spans(
+            &trimmed[close_byte + 2..],
+            after_delim_utf16,
+            false,
+            None,
+            sink,
+        );
+    }
+    if sink.is_collecting() {
+        let total_utf16 = trimmed.encode_utf16().count();
+        sink.push(0, total_utf16, TokenKind::MathContent);
+    }
+    LineState::InMathBlock
+}
+
 fn highlight_normal_line_into<S: SpanSink>(trimmed: &str, sink: &mut S) -> LineState {
     if let Some((marker, len, fence_end)) = parse_opening_fence(trimmed) {
         if sink.is_collecting() {
@@ -127,6 +164,33 @@ fn highlight_normal_line_into<S: SpanSink>(trimmed: &str, sink: &mut S) -> LineS
             emit_fence_language(trimmed, fence_end, sink);
         }
         return LineState::InCodeFence { marker, len };
+    }
+
+    if let Some(leading) = parse_opening_math_block(trimmed) {
+        let open_end = leading + 2;
+        if sink.is_collecting() {
+            sink.push(leading, open_end, TokenKind::MathDelimiter);
+        }
+        let rest = &trimmed[open_end..];
+        if let Some(rel_close) = find_unescaped_double_dollar(rest) {
+            let after_close_utf16 = if sink.is_collecting() {
+                let inner_utf16 = rest[..rel_close].encode_utf16().count();
+                if inner_utf16 > 0 {
+                    sink.push(open_end, open_end + inner_utf16, TokenKind::MathContent);
+                }
+                let close_utf16 = open_end + inner_utf16;
+                sink.push(close_utf16, close_utf16 + 2, TokenKind::MathDelimiter);
+                close_utf16 + 2
+            } else {
+                0
+            };
+            return scan_inline_spans(&rest[rel_close + 2..], after_close_utf16, false, None, sink);
+        }
+        if sink.is_collecting() && !rest.is_empty() {
+            let rest_utf16 = rest.encode_utf16().count();
+            sink.push(open_end, open_end + rest_utf16, TokenKind::MathContent);
+        }
+        return LineState::InMathBlock;
     }
 
     let mut byte_pos = 0usize;
@@ -315,6 +379,35 @@ fn consume_optional_task_marker<S: SpanSink>(
         *byte_pos += ws + 3;
         *utf16_pos = start + 3;
     }
+}
+
+fn parse_opening_math_block(trimmed: &str) -> Option<usize> {
+    let leading = count_leading_spaces(trimmed);
+    if leading > 3 {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.get(leading) == Some(&b'$')
+        && bytes.get(leading + 1) == Some(&b'$')
+        && bytes.get(leading + 2) != Some(&b'$')
+    {
+        Some(leading)
+    } else {
+        None
+    }
+}
+
+fn find_unescaped_double_dollar(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'$' if bytes[i + 1] == b'$' => return Some(i),
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 fn parse_opening_fence(trimmed: &str) -> Option<(FenceMarker, u16, usize)> {

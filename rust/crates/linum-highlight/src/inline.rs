@@ -182,6 +182,8 @@ struct InlineScanner<'a, S: SpanSink> {
     /// Lazily computed `O(n)` matching `)` offsets keyed by the `(` offset of `](` link openers.
     link_parens: Option<HashMap<usize, usize>>,
     exhausted_delim: [bool; 5],
+    exhausted_inline_math: bool,
+    exhausted_display_math: bool,
 }
 
 impl<'a, S: SpanSink> InlineScanner<'a, S> {
@@ -206,6 +208,8 @@ impl<'a, S: SpanSink> InlineScanner<'a, S> {
             backticks,
             link_parens: None,
             exhausted_delim: [false; 5],
+            exhausted_inline_math: false,
+            exhausted_display_math: false,
         }
     }
 
@@ -230,6 +234,11 @@ impl<'a, S: SpanSink> InlineScanner<'a, S> {
             b'`' => {
                 if !self.try_inline_code() {
                     self.advance_run(b'`');
+                }
+            }
+            b'$' => {
+                if !self.try_inline_or_display_math() {
+                    self.advance_run(b'$');
                 }
             }
             b'<' => match self.try_angle_construct() {
@@ -289,6 +298,57 @@ impl<'a, S: SpanSink> InlineScanner<'a, S> {
             } else {
                 cursor += 1;
             }
+        }
+        false
+    }
+
+    fn try_inline_or_display_math(&mut self) -> bool {
+        let start = self.byte_pos;
+        let run = count_same_byte(self.bytes, start, b'$');
+        if run == 2 {
+            if self.exhausted_display_math {
+                return false;
+            }
+            let content_start = start + 2;
+            let Some(close_pos) =
+                find_closing_double_dollar(self.bytes, &self.backticks, content_start)
+            else {
+                self.exhausted_display_math = true;
+                return false;
+            };
+            if close_pos == content_start {
+                return false;
+            }
+            self.emit_token_bytes(2, TokenKind::MathDelimiter);
+            self.emit_token_bytes(close_pos - content_start, TokenKind::MathContent);
+            self.emit_token_bytes(2, TokenKind::MathDelimiter);
+            return true;
+        }
+        if run == 1 {
+            if self.exhausted_inline_math {
+                return false;
+            }
+            let content_start = start + 1;
+            let Some(first_ch) = self.slice[content_start..].chars().next() else {
+                self.exhausted_inline_math = true;
+                return false;
+            };
+            if first_ch.is_whitespace() || first_ch == '$' {
+                return false;
+            }
+            let Some(close_pos) =
+                find_closing_single_dollar(self.slice, &self.backticks, content_start)
+            else {
+                self.exhausted_inline_math = true;
+                return false;
+            };
+            if close_pos == content_start {
+                return false;
+            }
+            self.emit_token_bytes(1, TokenKind::MathDelimiter);
+            self.emit_token_bytes(close_pos - content_start, TokenKind::MathContent);
+            self.emit_token_bytes(1, TokenKind::MathDelimiter);
+            return true;
         }
         false
     }
@@ -554,6 +614,68 @@ fn skip_matching_backtick_run(bytes: &[u8], start: usize, run: usize) -> usize {
         }
     }
     start + run
+}
+
+fn find_closing_double_dollar(
+    bytes: &[u8],
+    backticks: &BacktickIndex,
+    start: usize,
+) -> Option<usize> {
+    let mut i = start;
+    while i + 1 < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'`' => {
+                let run = count_same_byte(bytes, i, b'`');
+                if backticks.has_later(run, i) {
+                    i = skip_matching_backtick_run(bytes, i, run);
+                } else {
+                    i += run;
+                }
+            }
+            b'$' if bytes[i + 1] == b'$' => return Some(i),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn find_closing_single_dollar(
+    slice: &str,
+    backticks: &BacktickIndex,
+    start: usize,
+) -> Option<usize> {
+    let bytes = slice.as_bytes();
+    let mut i = start;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'`' => {
+                let run = count_same_byte(bytes, i, b'`');
+                if backticks.has_later(run, i) {
+                    i = skip_matching_backtick_run(bytes, i, run);
+                } else {
+                    i += run;
+                }
+            }
+            b'$' => {
+                let run = count_same_byte(bytes, i, b'$');
+                if run == 1 {
+                    let prev_ok = slice[..i]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|ch| !ch.is_whitespace());
+                    let next_ok = !bytes.get(i + 1).is_some_and(u8::is_ascii_digit);
+                    if prev_ok && next_ok {
+                        return Some(i);
+                    }
+                }
+                i += run;
+            }
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 fn find_simple_closing_bracket(bytes: &[u8], start: usize) -> Option<usize> {
