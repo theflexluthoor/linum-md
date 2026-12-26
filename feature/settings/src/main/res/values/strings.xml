@@ -28,17 +28,17 @@
   <string name="settings_editor_font_mono">Monospace</string>
 
   <string name="settings_column_width_label">Column width</string>
-  <string name="settings_width_compact">Compact · 560 dp</string>
-  <string name="settings_width_standard">Standard · 680 dp</string>
-  <string name="settings_width_wide">Wide · 860 dp</string>
+  <string name="settings_width_compact">Compact | 560 dp</string>
+  <string name="settings_width_standard">Standard | 680 dp</string>
+  <string name="settings_width_wide">Wide | 860 dp</string>
   <string name="settings_width_full">Full width</string>
   <string name="settings_column_width_note">Applies on tablets, foldables, and landscape screens.</string>
 
   <string name="settings_section_about">Privacy &amp; About</string>
   <string name="settings_about_app_only">Linum MD</string>
   <string name="settings_about_version_loading">Linum MD %1$s</string>
-  <string name="settings_about_version">Linum MD %1$s · Rust Core v%2$s</string>
-  <string name="settings_about_version_unavailable">Linum MD %1$s · Rust Core unavailable</string>
+  <string name="settings_about_version">Linum MD %1$s | Rust Core v%2$s</string>
+  <string name="settings_about_version_unavailable">Linum MD %1$s | Rust Core unavailable</string>
   <string name="settings_about_license">License: GNU GPL-3.0-or-later</string>
-  <string name="settings_about_privacy">Offline-first · Zero network permissions · Zero WebView · All files stay locally on your device.</string>
+  <string name="settings_about_privacy">Offline-first | Zero network permissions | Zero WebView\nAll files stay locally on your device.</string>
 </resources>
