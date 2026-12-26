@@ -21,7 +21,9 @@ enum class MarkdownTokenKind(val nativeId: Int) {
     THEMATIC_BREAK(15),
     TABLE_DELIMITER(16),
     MARKUP_PUNCTUATION(17),
-    HTML_TAG(18)
+    HTML_TAG(18),
+    MATH_DELIMITER(19),
+    MATH_CONTENT(20)
     ;
 
     companion object {

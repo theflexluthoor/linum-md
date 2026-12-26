@@ -8,7 +8,8 @@ enum class InlineStyle(val wireTag: Int) {
     EMPHASIS(2),
     STRIKETHROUGH(3),
     CODE(4),
-    LINK(5)
+    LINK(5),
+    MATH(6)
     ;
 
     companion object {
@@ -19,12 +20,24 @@ enum class InlineStyle(val wireTag: Int) {
 /**
  * Styled span addressed in UTF-16 code unit offsets within its owning text string.
  */
-data class InlineSpan(val startUtf16: Int, val endUtf16: Int, val style: InlineStyle, val linkTarget: String? = null) {
+data class InlineSpan(
+    val startUtf16: Int,
+    val endUtf16: Int,
+    val style: InlineStyle,
+    val linkTarget: String? = null,
+    val mathAst: MathNode? = null
+) {
     init {
         require(startUtf16 >= 0) { "startUtf16 must be non-negative" }
         require(endUtf16 >= startUtf16) { "endUtf16 must be >= startUtf16" }
         require(style == InlineStyle.LINK || linkTarget == null) {
             "Only LINK spans may carry linkTarget"
+        }
+        require(style == InlineStyle.MATH || mathAst == null) {
+            "Only MATH spans may carry mathAst"
+        }
+        require(style != InlineStyle.MATH || mathAst != null) {
+            "MATH spans must carry a non-null mathAst"
         }
     }
 }
@@ -153,6 +166,13 @@ sealed interface RenderBlock {
             require(cells.size.toLong() == columnCount.toLong() * rowCount.toLong()) {
                 "Table cells size (${cells.size}) must equal columnCount * rowCount (${columnCount * rowCount})"
             }
+            requireLineRange(startLine, endLine)
+        }
+    }
+
+    data class MathBlock(val latex: String, val ast: MathNode, override val startLine: Int, override val endLine: Int) :
+        RenderBlock {
+        init {
             requireLineRange(startLine, endLine)
         }
     }

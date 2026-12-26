@@ -2,6 +2,8 @@ package app.linum.core.nativebridge
 
 import app.linum.core.model.InlineSpan
 import app.linum.core.model.InlineStyle
+import app.linum.core.model.MathNode
+import app.linum.core.model.MathTextStyle
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.TableAlignment
 import app.linum.core.model.TableCell
@@ -17,24 +19,31 @@ class BinaryRenderBlockDecoderTest {
 
     @Test
     fun decodesGoldenWireVectorMatchingRustCodec() {
-        // Byte-for-byte mirror of `GOLDEN_LNMB_V1` in `rust/crates/linum-parser/src/codec.rs`.
+        // Byte-for-byte mirror of `GOLDEN_LNMB_V2` in `rust/crates/linum-parser/src/codec.rs`.
         val golden = byteArrayOf(
-            // Header: "LNMB", version=1, flags=0, block_count=3
+            // Header: "LNMB", version=2, flags=0, block_count=4
             'L'.code.toByte(), 'N'.code.toByte(), 'M'.code.toByte(), 'B'.code.toByte(),
-            1, 0, 0, 0, 3, 0, 0, 0,
+            2, 0, 0, 0, 4, 0, 0, 0,
             // Block 0: Heading(level=2, lines 0..0, text="Hi 🌿", spans=0)
             1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 7, 0, 0, 0,
             'H'.code.toByte(), 'i'.code.toByte(), ' '.code.toByte(),
             0xF0.toByte(), 0x9F.toByte(), 0x8C.toByte(), 0xBF.toByte(),
             0, 0, 0, 0,
-            // Block 1: Paragraph(lines 2..2, text="Go", spans=1 [Link 0..2 -> "https://a.io"])
-            2, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 'G'.code.toByte(), 'o'.code.toByte(),
-            1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 5, 12, 0, 0, 0,
+            // Block 1: Paragraph(lines 2..2, text="Go x", spans=2 [Link 0..2, Math 3..4])
+            2, 2, 0, 0, 0, 2, 0, 0, 0, 4, 0, 0, 0,
+            'G'.code.toByte(), 'o'.code.toByte(), ' '.code.toByte(), 'x'.code.toByte(),
+            2, 0, 0, 0,
+            0, 0, 0, 0, 2, 0, 0, 0, 5, 12, 0, 0, 0,
             'h'.code.toByte(), 't'.code.toByte(), 't'.code.toByte(), 'p'.code.toByte(),
             's'.code.toByte(), ':'.code.toByte(), '/'.code.toByte(), '/'.code.toByte(),
             'a'.code.toByte(), '.'.code.toByte(), 'i'.code.toByte(), 'o'.code.toByte(),
+            3, 0, 0, 0, 4, 0, 0, 0, 6, 2, 2, 1, 0, 0, 0, 'x'.code.toByte(),
             // Block 2: ThematicBreak(lines 4..4)
-            6, 4, 0, 0, 0, 4, 0, 0, 0
+            6, 4, 0, 0, 0, 4, 0, 0, 0,
+            // Block 3: MathBlock(lines 6..8, latex="\pi", ast=Atom("π", Italic))
+            8, 6, 0, 0, 0, 8, 0, 0, 0, 3, 0, 0, 0,
+            '\\'.code.toByte(), 'p'.code.toByte(), 'i'.code.toByte(),
+            2, 2, 2, 0, 0, 0, 0xCF.toByte(), 0x80.toByte()
         )
 
         assertEquals(
@@ -43,22 +52,36 @@ class BinaryRenderBlockDecoderTest {
                 RenderBlock.Paragraph(
                     startLine = 2,
                     endLine = 2,
-                    text = "Go",
-                    spans = listOf(InlineSpan(0, 2, InlineStyle.LINK, "https://a.io"))
+                    text = "Go x",
+                    spans = listOf(
+                        InlineSpan(0, 2, InlineStyle.LINK, "https://a.io"),
+                        InlineSpan(
+                            3,
+                            4,
+                            InlineStyle.MATH,
+                            mathAst = MathNode.Atom("x", MathTextStyle.ITALIC)
+                        )
+                    )
                 ),
-                RenderBlock.ThematicBreak(startLine = 4, endLine = 4)
+                RenderBlock.ThematicBreak(startLine = 4, endLine = 4),
+                RenderBlock.MathBlock(
+                    latex = "\\pi",
+                    ast = MathNode.Atom("π", MathTextStyle.ITALIC),
+                    startLine = 6,
+                    endLine = 8
+                )
             ),
             BinaryRenderBlockDecoder.decode(golden)
         )
     }
 
     @Test
-    fun decodesAllSevenBlockKindsAndEmptyDocument() {
+    fun decodesAllEightBlockKindsAndEmptyDocument() {
         val empty = TestWireWriter().apply { writeHeader(blockCount = 0) }.toByteArray()
         assertEquals(emptyList<RenderBlock>(), BinaryRenderBlockDecoder.decode(empty))
 
         val stream = TestWireWriter().apply {
-            writeHeader(blockCount = 7)
+            writeHeader(blockCount = 8)
 
             // 1. Heading
             writeU8(1)
@@ -82,7 +105,7 @@ class BinaryRenderBlockDecoderTest {
             writeU8(InlineStyle.LINK.wireTag)
             writeString("https://linum.app")
 
-            // 3. CodeBlock (no spans on LNMB v1 wire)
+            // 3. CodeBlock (no spans on LNMB v2 wire)
             writeU8(3)
             writeU32(5)
             writeU32(7)
@@ -136,10 +159,19 @@ class BinaryRenderBlockDecoderTest {
             writeU8(0)
             writeString("v2")
             writeU32(0)
+
+            // 8. MathBlock
+            writeU8(8)
+            writeU32(20)
+            writeU32(22)
+            writeString("a")
+            writeU8(2) // TAG_ATOM
+            writeU8(MathTextStyle.ITALIC.wireTag)
+            writeString("a")
         }.toByteArray()
 
         val blocks = BinaryRenderBlockDecoder.decode(stream)
-        assertEquals(7, blocks.size)
+        assertEquals(8, blocks.size)
         assertEquals(RenderBlock.Heading(2, 0, 0, "Лён 🌿"), blocks[0])
         assertEquals(
             RenderBlock.Paragraph(
@@ -172,6 +204,15 @@ class BinaryRenderBlockDecoderTest {
                 endLine = 18
             ),
             blocks[6]
+        )
+        assertEquals(
+            RenderBlock.MathBlock(
+                latex = "a",
+                ast = MathNode.Atom("a", MathTextStyle.ITALIC),
+                startLine = 20,
+                endLine = 22
+            ),
+            blocks[7]
         )
     }
 
@@ -297,6 +338,7 @@ class BinaryRenderBlockDecoderTest {
         )
         // Table cell isHeader == 2
         assertRejects(
+            // Table cell isHeader == 2
             TestWireWriter().apply {
                 writeHeader(blockCount = 1)
                 writeU8(7)
@@ -311,6 +353,23 @@ class BinaryRenderBlockDecoderTest {
                 writeU32(0)
             }.toByteArray()
         )
+        // Over-deep MathBlock AST (> 32 levels)
+        assertRejects(
+            TestWireWriter().apply {
+                writeHeader(blockCount = 1)
+                writeU8(8)
+                writeU32(0)
+                writeU32(0)
+                writeString("x")
+                repeat(35) {
+                    writeU8(1) // TAG_ROW
+                    writeU16(1)
+                }
+                writeU8(2)
+                writeU8(1)
+                writeString("x")
+            }.toByteArray()
+        )
     }
 
     private fun assertRejects(payload: ByteArray) {
@@ -322,7 +381,7 @@ class BinaryRenderBlockDecoderTest {
     private class TestWireWriter {
         private val out = ByteArrayOutputStream()
 
-        fun writeHeader(version: Int = 1, flags: Int = 0, blockCount: Int) {
+        fun writeHeader(version: Int = 2, flags: Int = 0, blockCount: Int) {
             writeRaw("LNMB".toByteArray(StandardCharsets.US_ASCII))
             writeU16(version)
             writeU16(flags)

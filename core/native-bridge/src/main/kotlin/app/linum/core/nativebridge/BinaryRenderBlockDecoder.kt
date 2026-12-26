@@ -1,7 +1,12 @@
 package app.linum.core.nativebridge
 
+import app.linum.core.model.AccentKind
+import app.linum.core.model.FracStyle
 import app.linum.core.model.InlineSpan
 import app.linum.core.model.InlineStyle
+import app.linum.core.model.MathNode
+import app.linum.core.model.MathTextStyle
+import app.linum.core.model.MatrixKind
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.TableAlignment
 import app.linum.core.model.TableCell
@@ -12,12 +17,12 @@ import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 
 /**
- * Strict, bounds-checked little-endian decoder for `LNMB` v1 binary block payloads emitted by
+ * Strict, bounds-checked little-endian decoder for `LNMB` v2 binary block payloads emitted by
  * `linum-parser::encode_blocks` over JNI.
  */
 object BinaryRenderBlockDecoder {
     private val MAGIC = byteArrayOf('L'.code.toByte(), 'N'.code.toByte(), 'M'.code.toByte(), 'B'.code.toByte())
-    private const val WIRE_VERSION: Int = 1
+    private const val WIRE_VERSION: Int = 2
 
     private const val KIND_HEADING: Int = 1
     private const val KIND_PARAGRAPH: Int = 2
@@ -26,6 +31,29 @@ object BinaryRenderBlockDecoder {
     private const val KIND_LIST_ITEM: Int = 5
     private const val KIND_THEMATIC_BREAK: Int = 6
     private const val KIND_TABLE: Int = 7
+    private const val KIND_MATH_BLOCK: Int = 8
+
+    private const val MATH_TAG_ROW: Int = 1
+    private const val MATH_TAG_ATOM: Int = 2
+    private const val MATH_TAG_SPACE: Int = 3
+    private const val MATH_TAG_FRAC: Int = 4
+    private const val MATH_TAG_SQRT: Int = 5
+    private const val MATH_TAG_SCRIPTS: Int = 6
+    private const val MATH_TAG_BIG_OP: Int = 7
+    private const val MATH_TAG_DELIMITED: Int = 8
+    private const val MATH_TAG_ACCENT: Int = 9
+    private const val MATH_TAG_MATRIX: Int = 10
+    private const val MATH_TAG_FALLBACK: Int = 11
+
+    private const val MATH_SCRIPTS_HAS_SUB: Int = 0b0001
+    private const val MATH_SCRIPTS_HAS_SUP: Int = 0b0010
+    private const val MATH_SCRIPTS_LIMITS: Int = 0b0100
+    private const val MATH_SCRIPTS_ALLOWED: Int = MATH_SCRIPTS_HAS_SUB or MATH_SCRIPTS_HAS_SUP or MATH_SCRIPTS_LIMITS
+
+    private const val MAX_MATH_AST_DEPTH: Int = 32
+    private const val MAX_MATH_AST_NODES: Int = 2_048
+    private const val MAX_MATH_MATRIX_ROWS: Int = 64
+    private const val MAX_MATH_MATRIX_COLS: Int = 32
 
     private const val LIST_FLAG_ORDERED: Int = 0b0001
     private const val LIST_FLAG_HAS_CHECKBOX: Int = 0b0010
@@ -124,6 +152,17 @@ object BinaryRenderBlockDecoder {
 
             KIND_TABLE -> decodeTable(reader, startLine, endLine)
 
+            KIND_MATH_BLOCK -> {
+                val latex = reader.readUtf8String()
+                val ast = decodeMathNode(reader)
+                RenderBlock.MathBlock(
+                    latex = latex,
+                    ast = ast,
+                    startLine = startLine,
+                    endLine = endLine
+                )
+            }
+
             else -> throw IllegalArgumentException("Unknown block kind tag: $kindTag")
         }
     }
@@ -209,16 +248,134 @@ object BinaryRenderBlockDecoder {
             val style = InlineStyle.fromWireTag(tag)
                 ?: throw IllegalArgumentException("Unknown inline style tag: $tag")
             val linkTarget = if (style == InlineStyle.LINK) reader.readUtf8String() else null
+            val mathAst = if (style == InlineStyle.MATH) decodeMathNode(reader) else null
             spans.add(
                 InlineSpan(
                     startUtf16 = startUtf16,
                     endUtf16 = endUtf16,
                     style = style,
-                    linkTarget = linkTarget
+                    linkTarget = linkTarget,
+                    mathAst = mathAst
                 )
             )
         }
         return spans
+    }
+
+    private fun decodeMathNode(reader: BufferReader): MathNode {
+        val counter = IntArray(1)
+        return decodeMathNodeRecursive(reader, depth = 0, nodeCounter = counter)
+    }
+
+    private fun decodeMathNodeRecursive(reader: BufferReader, depth: Int, nodeCounter: IntArray): MathNode {
+        require(depth <= MAX_MATH_AST_DEPTH) { "Math AST depth ($depth) exceeds safety limit ($MAX_MATH_AST_DEPTH)" }
+        nodeCounter[0] += 1
+        require(nodeCounter[0] <= MAX_MATH_AST_NODES) {
+            "Math AST node count (${nodeCounter[0]}) exceeds safety limit ($MAX_MATH_AST_NODES)"
+        }
+        return when (val tag = reader.readU8()) {
+            MATH_TAG_ROW -> {
+                val count = reader.readU16()
+                require(count <= MAX_MATH_AST_NODES) { "Math row count ($count) exceeds safety limit" }
+                val items = ArrayList<MathNode>(minOf(count, 32))
+                repeat(count) {
+                    items.add(decodeMathNodeRecursive(reader, depth + 1, nodeCounter))
+                }
+                MathNode.Row(items)
+            }
+
+            MATH_TAG_ATOM -> {
+                val styleTag = reader.readU8()
+                val style = MathTextStyle.fromWireTag(styleTag)
+                    ?: throw IllegalArgumentException("Unknown math text style tag: $styleTag")
+                MathNode.Atom(text = reader.readUtf8String(), style = style)
+            }
+
+            MATH_TAG_SPACE -> MathNode.Space(widthEmHundredths = reader.readI16())
+
+            MATH_TAG_FRAC -> {
+                val styleTag = reader.readU8()
+                val style = FracStyle.fromWireTag(styleTag)
+                    ?: throw IllegalArgumentException("Unknown math frac style tag: $styleTag")
+                val numerator = decodeMathNodeRecursive(reader, depth + 1, nodeCounter)
+                val denominator = decodeMathNodeRecursive(reader, depth + 1, nodeCounter)
+                MathNode.Frac(numerator = numerator, denominator = denominator, style = style)
+            }
+
+            MATH_TAG_SQRT -> {
+                val hasIndex = reader.readU8()
+                require(hasIndex == 0 || hasIndex == 1) { "Math sqrt hasIndex must be 0 or 1, got $hasIndex" }
+                val index = if (hasIndex == 1) decodeMathNodeRecursive(reader, depth + 1, nodeCounter) else null
+                val radicand = decodeMathNodeRecursive(reader, depth + 1, nodeCounter)
+                MathNode.Sqrt(index = index, radicand = radicand)
+            }
+
+            MATH_TAG_SCRIPTS -> {
+                val flags = reader.readU8()
+                require((flags and MATH_SCRIPTS_ALLOWED.inv()) == 0) {
+                    "Unknown math scripts flags: 0x${flags.toString(16)}"
+                }
+                val base = decodeMathNodeRecursive(reader, depth + 1, nodeCounter)
+                val sub = if ((flags and MATH_SCRIPTS_HAS_SUB) != 0) {
+                    decodeMathNodeRecursive(reader, depth + 1, nodeCounter)
+                } else {
+                    null
+                }
+                val sup = if ((flags and MATH_SCRIPTS_HAS_SUP) != 0) {
+                    decodeMathNodeRecursive(reader, depth + 1, nodeCounter)
+                } else {
+                    null
+                }
+                val limits = (flags and MATH_SCRIPTS_LIMITS) != 0
+                MathNode.Scripts(base = base, sub = sub, sup = sup, limits = limits)
+            }
+
+            MATH_TAG_BIG_OP -> {
+                val limitsByte = reader.readU8()
+                require(limitsByte == 0 || limitsByte == 1) {
+                    "Math BigOp limitsInDisplay must be 0 or 1, got $limitsByte"
+                }
+                MathNode.BigOp(symbol = reader.readUtf8String(), limitsInDisplay = limitsByte == 1)
+            }
+
+            MATH_TAG_DELIMITED -> {
+                val left = reader.readUtf8String()
+                val right = reader.readUtf8String()
+                val body = decodeMathNodeRecursive(reader, depth + 1, nodeCounter)
+                MathNode.Delimited(left = left, right = right, body = body)
+            }
+
+            MATH_TAG_ACCENT -> {
+                val kindTag = reader.readU8()
+                val kind = AccentKind.fromWireTag(kindTag)
+                    ?: throw IllegalArgumentException("Unknown math accent tag: $kindTag")
+                val body = decodeMathNodeRecursive(reader, depth + 1, nodeCounter)
+                MathNode.Accent(kind = kind, body = body)
+            }
+
+            MATH_TAG_MATRIX -> {
+                val kindTag = reader.readU8()
+                val kind = MatrixKind.fromWireTag(kindTag)
+                    ?: throw IllegalArgumentException("Unknown math matrix kind tag: $kindTag")
+                val rowCount = reader.readU8()
+                require(rowCount <= MAX_MATH_MATRIX_ROWS) { "Math matrix rows ($rowCount) exceeds safety limit" }
+                val rows = ArrayList<List<MathNode>>(rowCount)
+                repeat(rowCount) {
+                    val colCount = reader.readU8()
+                    require(colCount <= MAX_MATH_MATRIX_COLS) { "Math matrix cols ($colCount) exceeds safety limit" }
+                    val row = ArrayList<MathNode>(colCount)
+                    repeat(colCount) {
+                        row.add(decodeMathNodeRecursive(reader, depth + 1, nodeCounter))
+                    }
+                    rows.add(row)
+                }
+                MathNode.Matrix(kind = kind, rows = rows)
+            }
+
+            MATH_TAG_FALLBACK -> MathNode.Fallback(raw = reader.readUtf8String())
+
+            else -> throw IllegalArgumentException("Unknown math AST node tag: $tag")
+        }
     }
 
     private class BufferReader(private val rawBytes: ByteArray) {
@@ -250,6 +407,11 @@ object BinaryRenderBlockDecoder {
         fun readU16(): Int {
             requireRemaining(2)
             return buffer.short.toInt() and 0xFFFF
+        }
+
+        fun readI16(): Int {
+            requireRemaining(2)
+            return buffer.short.toInt()
         }
 
         fun readI64(): Long {
