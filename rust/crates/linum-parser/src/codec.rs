@@ -1,6 +1,7 @@
 //! Compact, versioned, little-endian binary codec for transferring [`RenderBlock`] slices
 //! across JNI in a single `ByteArray` without per-block JVM object allocation.
 
+use linum_math::{MathCodecError, decode_math_node, encode_math_node};
 use thiserror::Error;
 
 use crate::model::{BlockKind, InlineSpan, InlineStyle, RenderBlock, TableAlignment, TableCell};
@@ -8,8 +9,8 @@ use crate::model::{BlockKind, InlineSpan, InlineStyle, RenderBlock, TableAlignme
 /// 4-byte wire format magic (`"LNMB"` – Linum Markdown Blocks).
 pub const WIRE_MAGIC: [u8; 4] = *b"LNMB";
 
-/// Current binary wire format version.
-pub const WIRE_VERSION: u16 = 1;
+/// Current binary wire format version (`2`: adds `MathBlock` and inline `Math` AST payloads).
+pub const WIRE_VERSION: u16 = 2;
 
 const KIND_HEADING: u8 = 1;
 const KIND_PARAGRAPH: u8 = 2;
@@ -18,6 +19,7 @@ const KIND_BLOCK_QUOTE: u8 = 4;
 const KIND_LIST_ITEM: u8 = 5;
 const KIND_THEMATIC_BREAK: u8 = 6;
 const KIND_TABLE: u8 = 7;
+const KIND_MATH_BLOCK: u8 = 8;
 
 const LIST_FLAG_ORDERED: u8 = 0b0001;
 const LIST_FLAG_HAS_CHECKBOX: u8 = 0b0010;
@@ -44,7 +46,7 @@ pub enum CodecError {
     #[error("unsupported wire version {0}")]
     UnsupportedVersion(u16),
 
-    /// Header reserved flags were non-zero in wire version 1.
+    /// Header reserved flags were non-zero in wire version 2.
     #[error("unsupported wire flags 0x{0:04x}")]
     UnsupportedFlags(u16),
 
@@ -86,9 +88,13 @@ pub enum CodecError {
     /// A domain invariant failed validation during encode or decode.
     #[error("invalid field invariant: {0}")]
     InvalidField(&'static str),
+
+    /// Embedded LaTeX math AST binary encoding or decoding failed.
+    #[error("math AST wire error: {0}")]
+    MathAst(#[from] MathCodecError),
 }
 
-/// Encodes `blocks` into a compact, validated little-endian `LNMB` v1 binary payload.
+/// Encodes `blocks` into a compact, validated little-endian `LNMB` v2 binary payload.
 ///
 /// # Errors
 /// Returns [`CodecError`] if any collection exceeds codec safety limits, an integer exceeds
@@ -211,6 +217,17 @@ fn encode_block(out: &mut Vec<u8>, block: &RenderBlock) -> Result<(), CodecError
             }
             write_block_header(out, KIND_TABLE, start_line, end_line);
             encode_table(out, alignments, *column_count, *row_count, cells)
+        }
+        BlockKind::MathBlock { ast } => {
+            if !block.spans.is_empty() {
+                return Err(CodecError::InvalidField(
+                    "math block must not contain inline spans",
+                ));
+            }
+            write_block_header(out, KIND_MATH_BLOCK, start_line, end_line);
+            write_string(out, &block.text)?;
+            encode_math_node(out, ast)?;
+            Ok(())
         }
     }
 }
@@ -336,6 +353,17 @@ fn decode_block(reader: &mut Reader<'_>) -> Result<RenderBlock, CodecError> {
             spans: Vec::new(),
         }),
         KIND_TABLE => decode_table_block(reader, start_line, end_line),
+        KIND_MATH_BLOCK => {
+            let latex = reader.read_string()?;
+            let ast = decode_math_node(reader.bytes, &mut reader.pos)?;
+            Ok(RenderBlock {
+                kind: BlockKind::MathBlock { ast },
+                start_line,
+                end_line,
+                text: latex,
+                spans: Vec::new(),
+            })
+        }
         other => Err(CodecError::InvalidTag(other)),
     }
 }
@@ -463,11 +491,22 @@ fn write_spans(
                 "non-link span must not have link_target",
             ));
         }
+        if span.style != InlineStyle::Math && span.math_ast.is_some() {
+            return Err(CodecError::InvalidField(
+                "non-math span must not have math_ast",
+            ));
+        }
+        if span.style == InlineStyle::Math && span.math_ast.is_none() {
+            return Err(CodecError::InvalidField("math span must carry math_ast"));
+        }
         write_u32(out, span.start_utf16);
         write_u32(out, span.end_utf16);
         out.push(span.style as u8);
         if span.style == InlineStyle::Link {
             write_string(out, span.link_target.as_deref().unwrap_or(""))?;
+        }
+        if let Some(ast) = &span.math_ast {
+            encode_math_node(out, ast)?;
         }
     }
     Ok(())
@@ -490,11 +529,17 @@ fn read_spans(reader: &mut Reader<'_>, max_utf16: usize) -> Result<Vec<InlineSpa
         } else {
             None
         };
+        let math_ast = if style == InlineStyle::Math {
+            Some(decode_math_node(reader.bytes, &mut reader.pos)?)
+        } else {
+            None
+        };
         spans.push(InlineSpan {
             start_utf16,
             end_utf16,
             style,
             link_target,
+            math_ast,
         });
     }
     Ok(spans)
@@ -651,19 +696,22 @@ mod tests {
     use super::*;
     use crate::parse_blocks;
 
-    /// Deterministic `LNMB` v1 golden byte vector mirrored identically in Kotlin
+    /// Deterministic `LNMB` v2 golden byte vector mirrored identically in Kotlin
     /// (`BinaryRenderBlockDecoderTest.decodesGoldenWireVectorMatchingRustCodec`).
-    const GOLDEN_LNMB_V1: &[u8] = &[
-        // Header: "LNMB", version=1, flags=0, block_count=3
-        b'L', b'N', b'M', b'B', 1, 0, 0, 0, 3, 0, 0, 0,
+    const GOLDEN_LNMB_V2: &[u8] = &[
+        // Header: "LNMB", version=2, flags=0, block_count=4
+        b'L', b'N', b'M', b'B', 2, 0, 0, 0, 4, 0, 0, 0,
         // Block 0: Heading(level=2, lines 0..0, text="Hi 🌿", spans=0)
         1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 7, 0, 0, 0, b'H', b'i', b' ', 0xF0, 0x9F, 0x8C, 0xBF, 0, 0, 0,
         0,
-        // Block 1: Paragraph(lines 2..2, text="Go", spans=1 [Link 0..2 -> "https://a.io"])
-        2, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, b'G', b'o', 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 5,
-        12, 0, 0, 0, b'h', b't', b't', b'p', b's', b':', b'/', b'/', b'a', b'.', b'i', b'o',
+        // Block 1: Paragraph(lines 2..2, text="Go x", spans=2 [Link 0..2 -> "https://a.io", Math 3..4 -> Atom("x", Italic)])
+        2, 2, 0, 0, 0, 2, 0, 0, 0, 4, 0, 0, 0, b'G', b'o', b' ', b'x', 2, 0, 0, 0, 0, 0, 0, 0, 2, 0,
+        0, 0, 5, 12, 0, 0, 0, b'h', b't', b't', b'p', b's', b':', b'/', b'/', b'a', b'.', b'i',
+        b'o', 3, 0, 0, 0, 4, 0, 0, 0, 6, 2, 2, 1, 0, 0, 0, b'x',
         // Block 2: ThematicBreak(lines 4..4)
         6, 4, 0, 0, 0, 4, 0, 0, 0,
+        // Block 3: MathBlock(lines 6..8, latex="\\pi", ast=Atom("π", Italic))
+        8, 6, 0, 0, 0, 8, 0, 0, 0, 3, 0, 0, 0, b'\\', b'p', b'i', 2, 2, 2, 0, 0, 0, 0xCF, 0x80,
     ];
 
     #[test]
@@ -680,13 +728,26 @@ mod tests {
                 kind: BlockKind::Paragraph,
                 start_line: 2,
                 end_line: 2,
-                text: "Go".to_string(),
-                spans: vec![InlineSpan {
-                    start_utf16: 0,
-                    end_utf16: 2,
-                    style: InlineStyle::Link,
-                    link_target: Some("https://a.io".to_string()),
-                }],
+                text: "Go x".to_string(),
+                spans: vec![
+                    InlineSpan {
+                        start_utf16: 0,
+                        end_utf16: 2,
+                        style: InlineStyle::Link,
+                        link_target: Some("https://a.io".to_string()),
+                        math_ast: None,
+                    },
+                    InlineSpan {
+                        start_utf16: 3,
+                        end_utf16: 4,
+                        style: InlineStyle::Math,
+                        link_target: None,
+                        math_ast: Some(linum_math::MathNode::Atom {
+                            text: "x".to_string(),
+                            style: linum_math::MathTextStyle::Italic,
+                        }),
+                    },
+                ],
             },
             RenderBlock {
                 kind: BlockKind::ThematicBreak,
@@ -695,11 +756,23 @@ mod tests {
                 text: String::new(),
                 spans: Vec::new(),
             },
+            RenderBlock {
+                kind: BlockKind::MathBlock {
+                    ast: linum_math::MathNode::Atom {
+                        text: "π".to_string(),
+                        style: linum_math::MathTextStyle::Italic,
+                    },
+                },
+                start_line: 6,
+                end_line: 8,
+                text: r"\pi".to_string(),
+                spans: Vec::new(),
+            },
         ];
 
         let encoded = encode_blocks(&blocks);
-        assert_eq!(encoded.as_deref(), Ok(GOLDEN_LNMB_V1));
-        assert_eq!(decode_blocks(GOLDEN_LNMB_V1), Ok(blocks));
+        assert_eq!(encoded.as_deref(), Ok(GOLDEN_LNMB_V2));
+        assert_eq!(decode_blocks(GOLDEN_LNMB_V2), Ok(blocks));
     }
 
     #[test]
@@ -729,7 +802,11 @@ val x = 1
 
 | Col A | Col B |
 |:---:|---:|
-| **v1** | `v2` |
+| **v1** | $a^2 + b^2$ |
+
+$$
+\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}
+$$
 ";
 
         let original = parse_blocks(md);
@@ -748,20 +825,20 @@ val x = 1
             Err(CodecError::UnsupportedVersion(99))
         );
         assert_eq!(
-            decode_blocks(&[b'L', b'N', b'M', b'B', 1, 0, 1, 0, 0, 0, 0, 0]),
+            decode_blocks(&[b'L', b'N', b'M', b'B', 2, 0, 1, 0, 0, 0, 0, 0]),
             Err(CodecError::UnsupportedFlags(1))
         );
         assert_eq!(
-            decode_blocks(&[b'L', b'N', b'M', b'B', 1, 0, 0, 0, 5, 0, 0, 0]),
+            decode_blocks(&[b'L', b'N', b'M', b'B', 2, 0, 0, 0, 5, 0, 0, 0]),
             Err(CodecError::UnexpectedEof)
         );
         // Trailing extra byte after 0 blocks
         assert_eq!(
-            decode_blocks(&[b'L', b'N', b'M', b'B', 1, 0, 0, 0, 0, 0, 0, 0, 0xAA]),
+            decode_blocks(&[b'L', b'N', b'M', b'B', 2, 0, 0, 0, 0, 0, 0, 0, 0xAA]),
             Err(CodecError::TrailingBytes(1))
         );
         // Block count exceeding safety cap
-        let mut huge = Vec::from(*b"LNMB\x01\x00\x00\x00");
+        let mut huge = Vec::from(*b"LNMB\x02\x00\x00\x00");
         huge.extend_from_slice(&200_001u32.to_le_bytes());
         assert_eq!(
             decode_blocks(&huge),
@@ -782,6 +859,7 @@ val x = 1
                 end_utf16: 3,
                 style: InlineStyle::Strong,
                 link_target: None,
+                math_ast: None,
             }],
         }];
         assert_eq!(
@@ -813,7 +891,7 @@ val x = 1
 
         // Heading level 0 on decode
         let bad_heading = [
-            b'L', b'N', b'M', b'B', 1, 0, 0, 0, 1, 0, 0, 0, // header
+            b'L', b'N', b'M', b'B', 2, 0, 0, 0, 1, 0, 0, 0, // header
             1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // level=0
         ];
         assert!(matches!(
@@ -823,7 +901,7 @@ val x = 1
 
         // ListItem checked bit without has_checkbox on decode
         let bad_list = [
-            b'L', b'N', b'M', b'B', 1, 0, 0, 0, 1, 0, 0, 0, // header
+            b'L', b'N', b'M', b'B', 2, 0, 0, 0, 1, 0, 0, 0, // header
             5, 0, 0, 0, 0, 0, 0, 0, 0, 0b0100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         ];
         assert!(matches!(

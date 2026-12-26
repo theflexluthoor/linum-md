@@ -63,6 +63,10 @@ const GRAMMAR_ATOMS: &[&str] = &[
     "~~",
     "`",
     "``",
+    "$x^2$",
+    "$$\\frac{a}{b}$$",
+    "\n$$\n\\sum_{i=1}^n i\n$$\n",
+    "$100 ",
     "[",
     "](",
     "![",
@@ -171,7 +175,8 @@ fn assert_blocks_invariants(source: &str, blocks: &[RenderBlock]) {
             BlockKind::Paragraph
             | BlockKind::CodeBlock { .. }
             | BlockKind::ListItem { .. }
-            | BlockKind::ThematicBreak => {}
+            | BlockKind::ThematicBreak
+            | BlockKind::MathBlock { .. } => {}
         }
     }
 

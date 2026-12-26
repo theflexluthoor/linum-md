@@ -34,11 +34,13 @@ pub fn parse_document(document: &Document) -> Vec<RenderBlock> {
     parse_blocks(&source)
 }
 
-/// Parses a Markdown document (`CommonMark` + GFM tables, strikethrough, tasklists)
+/// Parses a Markdown document (`CommonMark` + GFM tables, strikethrough, tasklists, and LaTeX math)
 /// into ordered [`RenderBlock`] entries anchored to exact zero-based source lines.
 pub fn parse_blocks(source: &str) -> Vec<RenderBlock> {
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_MATH;
 
     let line_starts = build_line_start_offsets(source);
     let mut state = ParseState::new(&line_starts);
@@ -104,7 +106,40 @@ impl TextBuffer {
                 end_utf16: end,
                 style: InlineStyle::Code,
                 link_target: None,
+                math_ast: None,
             });
+        }
+    }
+
+    fn push_inline_math(&mut self, slice: &str) {
+        let trimmed = slice.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let start = usize_to_u32(self.utf16_len);
+        self.push_text(trimmed);
+        let end = usize_to_u32(self.utf16_len);
+        if start < end {
+            self.spans.push(InlineSpan {
+                start_utf16: start,
+                end_utf16: end,
+                style: InlineStyle::Math,
+                link_target: None,
+                math_ast: Some(linum_math::parse_latex(trimmed)),
+            });
+        }
+    }
+
+    fn pop_trailing_unspanned_space(&mut self) {
+        if !self.text.ends_with(' ') || self.utf16_len == 0 {
+            return;
+        }
+        let end_u32 = usize_to_u32(self.utf16_len);
+        let covered_by_span = self.spans.iter().any(|s| s.end_utf16 >= end_u32);
+        let covered_by_open = self.inline_stack.iter().any(|s| s.start_utf16 < end_u32);
+        if !covered_by_span && !covered_by_open {
+            self.text.pop();
+            self.utf16_len -= 1;
         }
     }
 
@@ -130,6 +165,7 @@ impl TextBuffer {
                     end_utf16,
                     style: active.style,
                     link_target: active.link_target,
+                    math_ast: None,
                 });
             }
         }
@@ -168,6 +204,7 @@ impl TextBuffer {
                 end_utf16,
                 style: InlineStyle::Link,
                 link_target: Some(target),
+                math_ast: None,
             });
         }
     }
@@ -213,6 +250,10 @@ struct ParseState<'a> {
     list_stack: Vec<ListContext>,
     current_text: Option<PendingTextBlock>,
     current_table: Option<PendingTable>,
+    in_paragraph: bool,
+    item_depth: usize,
+    last_was_soft_break: bool,
+    suppress_next_soft_break: bool,
 }
 
 impl<'a> ParseState<'a> {
@@ -224,6 +265,10 @@ impl<'a> ParseState<'a> {
             list_stack: Vec::new(),
             current_text: None,
             current_table: None,
+            in_paragraph: false,
+            item_depth: 0,
+            last_was_soft_break: false,
+            suppress_next_soft_break: false,
         }
     }
 
@@ -234,22 +279,33 @@ impl<'a> ParseState<'a> {
     }
 
     fn handle_event(&mut self, event: Event<'_>, range: Range<usize>) {
+        if matches!(event, Event::SoftBreak) && self.suppress_next_soft_break {
+            self.suppress_next_soft_break = false;
+            self.last_was_soft_break = false;
+            return;
+        }
+        let is_soft_break = matches!(event, Event::SoftBreak);
+        self.suppress_next_soft_break = false;
+
         match event {
             Event::Start(tag) => self.handle_start(tag, range),
             Event::End(tag_end) => self.handle_end(tag_end, range),
-            Event::Text(slice) | Event::Html(slice) => self.handle_text(&slice, range.end),
-            Event::Code(slice) => self.handle_code(&slice, range.end),
+            Event::Text(slice) | Event::Html(slice) => self.handle_text(&slice, range),
+            Event::Code(slice) => self.handle_code(&slice, range),
+            Event::InlineMath(slice) => self.handle_inline_math(&slice, range),
+            Event::DisplayMath(slice) => self.handle_display_math(&slice, range),
             Event::InlineHtml(slice) => {
                 if is_html_line_break(&slice) {
-                    self.handle_text("\n", range.end);
+                    self.handle_text("\n", range);
                 }
             }
-            Event::SoftBreak => self.handle_text(" ", range.end),
-            Event::HardBreak => self.handle_text("\n", range.end),
+            Event::SoftBreak => self.handle_text(" ", range),
+            Event::HardBreak => self.handle_text("\n", range),
             Event::TaskListMarker(checked) => self.handle_task_marker(checked),
             Event::Rule => self.push_thematic_break(range.start),
-            _ => {}
+            Event::FootnoteReference(_) => {}
         }
+        self.last_was_soft_break = is_soft_break;
     }
 
     fn push_thematic_break(&mut self, start_byte: usize) {
@@ -304,15 +360,15 @@ impl<'a> ParseState<'a> {
             Tag::TableHead => self.start_table_head(),
             Tag::TableRow => self.start_table_row(),
             Tag::TableCell => self.start_table_cell(),
-            Tag::Strong => self.start_inline(InlineStyle::Strong, None),
-            Tag::Emphasis => self.start_inline(InlineStyle::Emphasis, None),
-            Tag::Strikethrough => self.start_inline(InlineStyle::Strikethrough, None),
+            Tag::Strong => self.start_inline(InlineStyle::Strong, None, &range),
+            Tag::Emphasis => self.start_inline(InlineStyle::Emphasis, None, &range),
+            Tag::Strikethrough => self.start_inline(InlineStyle::Strikethrough, None, &range),
             Tag::Link {
                 link_type,
                 dest_url,
                 ..
-            } => self.start_link(link_type, &dest_url),
-            Tag::Image { dest_url, .. } => self.start_image(&dest_url, range.end),
+            } => self.start_link(link_type, &dest_url, &range),
+            Tag::Image { dest_url, .. } => self.start_image(&dest_url, &range),
             _ => {}
         }
     }
@@ -346,6 +402,7 @@ impl<'a> ParseState<'a> {
     }
 
     fn start_list_item(&mut self, range: Range<usize>) {
+        self.item_depth = self.item_depth.saturating_add(1);
         let (ordered, ordinal, depth) = if let Some(ctx) = self.list_stack.last_mut() {
             let ord = if ctx.ordered {
                 let current = ctx.next_ordinal;
@@ -412,7 +469,7 @@ impl<'a> ParseState<'a> {
         }
     }
 
-    fn start_link(&mut self, link_type: LinkType, dest_url: &str) {
+    fn start_link(&mut self, link_type: LinkType, dest_url: &str, range: &Range<usize>) {
         let trimmed = dest_url.trim();
         let normalized = if matches!(link_type, LinkType::Email)
             && !trimmed.to_ascii_lowercase().starts_with("mailto:")
@@ -422,20 +479,21 @@ impl<'a> ParseState<'a> {
             trimmed.to_string()
         };
         let sanitized = sanitize_link_url(&normalized);
-        self.start_inline(InlineStyle::Link, Some(sanitized));
+        self.start_inline(InlineStyle::Link, Some(sanitized), range);
     }
 
-    fn start_image(&mut self, dest_url: &str, end_byte: usize) {
+    fn start_image(&mut self, dest_url: &str, range: &Range<usize>) {
         if let Some(table) = self.current_table.as_mut()
             && let Some(cell) = table.active_cell.as_mut()
         {
             cell.start_image(dest_url);
-            table.end_byte = table.end_byte.max(end_byte);
+            table.end_byte = table.end_byte.max(range.end);
             return;
         }
+        self.ensure_continuation_paragraph(range);
         if let Some(pending) = self.current_text.as_mut() {
             pending.buffer.start_image(dest_url);
-            pending.end_byte = pending.end_byte.max(end_byte);
+            pending.end_byte = pending.end_byte.max(range.end);
         }
     }
 
@@ -454,6 +512,7 @@ impl<'a> ParseState<'a> {
     }
 
     fn handle_paragraph_start(&mut self, range: Range<usize>) {
+        self.in_paragraph = true;
         if let Some(pending) = self.current_text.as_mut()
             && matches!(pending.kind, BlockKind::ListItem { .. })
         {
@@ -472,10 +531,36 @@ impl<'a> ParseState<'a> {
         } else {
             BlockKind::Paragraph
         };
-        self.open_text_block(kind, range.start, range.end, false);
+        // Initialize end_byte to range.start so splitting on embedded DisplayMath gives the
+        // preceding paragraph an exact non-overlapping end_line.
+        self.open_text_block(kind, range.start, range.start, false);
         if let Some(pending) = self.current_text.as_mut() {
             pending.paragraph_count = 1;
         }
+    }
+
+    fn ensure_continuation_paragraph(&mut self, range: &Range<usize>) {
+        if self.current_text.is_some()
+            || self.current_table.is_some()
+            || (!self.in_paragraph && self.item_depth == 0)
+        {
+            return;
+        }
+        let kind = if self.quote_depth > 0 {
+            BlockKind::BlockQuote {
+                depth: self.quote_depth,
+            }
+        } else {
+            BlockKind::Paragraph
+        };
+        self.current_text = Some(PendingTextBlock {
+            kind,
+            start_byte: range.start,
+            end_byte: range.end,
+            buffer: TextBuffer::new(),
+            paragraph_count: 1,
+            is_html_block: false,
+        });
     }
 
     fn handle_end(&mut self, tag_end: TagEnd, range: Range<usize>) {
@@ -488,7 +573,10 @@ impl<'a> ParseState<'a> {
                 self.flush_text_block();
                 self.list_stack.pop();
             }
-            TagEnd::Item => self.flush_text_block(),
+            TagEnd::Item => {
+                self.flush_text_block();
+                self.item_depth = self.item_depth.saturating_sub(1);
+            }
             TagEnd::Heading(_) => {
                 self.extend_text_end(range.end);
                 self.flush_text_block();
@@ -520,6 +608,7 @@ impl<'a> ParseState<'a> {
     }
 
     fn end_paragraph(&mut self, end_byte: usize) {
+        self.in_paragraph = false;
         if let Some(pending) = self.current_text.as_mut() {
             pending.end_byte = pending.end_byte.max(end_byte);
             if !matches!(pending.kind, BlockKind::ListItem { .. }) {
@@ -587,32 +676,93 @@ impl<'a> ParseState<'a> {
         }
     }
 
-    fn handle_text(&mut self, slice: &str, end_byte: usize) {
+    fn handle_text(&mut self, slice: &str, range: Range<usize>) {
         if let Some(table) = self.current_table.as_mut()
             && let Some(cell) = table.active_cell.as_mut()
         {
             cell.push_text(slice);
-            table.end_byte = table.end_byte.max(end_byte);
+            table.end_byte = table.end_byte.max(range.end);
             return;
         }
+        self.ensure_continuation_paragraph(&range);
         if let Some(pending) = self.current_text.as_mut() {
             pending.buffer.push_text(slice);
-            pending.end_byte = pending.end_byte.max(end_byte);
+            pending.end_byte = pending.end_byte.max(range.end);
         }
     }
 
-    fn handle_code(&mut self, slice: &str, end_byte: usize) {
+    fn handle_code(&mut self, slice: &str, range: Range<usize>) {
         if let Some(table) = self.current_table.as_mut()
             && let Some(cell) = table.active_cell.as_mut()
         {
             cell.push_inline_code(slice);
-            table.end_byte = table.end_byte.max(end_byte);
+            table.end_byte = table.end_byte.max(range.end);
             return;
         }
+        self.ensure_continuation_paragraph(&range);
         if let Some(pending) = self.current_text.as_mut() {
             pending.buffer.push_inline_code(slice);
-            pending.end_byte = pending.end_byte.max(end_byte);
+            pending.end_byte = pending.end_byte.max(range.end);
         }
+    }
+
+    fn handle_inline_math(&mut self, slice: &str, range: Range<usize>) {
+        if let Some(table) = self.current_table.as_mut()
+            && let Some(cell) = table.active_cell.as_mut()
+        {
+            cell.push_inline_math(slice);
+            table.end_byte = table.end_byte.max(range.end);
+            return;
+        }
+        self.ensure_continuation_paragraph(&range);
+        if let Some(pending) = self.current_text.as_mut() {
+            pending.buffer.push_inline_math(slice);
+            pending.end_byte = pending.end_byte.max(range.end);
+        }
+    }
+
+    fn handle_display_math(&mut self, slice: &str, range: Range<usize>) {
+        // Inside a table cell, heading, or active inline span/image, render display math inline
+        // so tables, TOC headings, links, and emphasis stacks stay intact.
+        if let Some(table) = self.current_table.as_mut()
+            && let Some(cell) = table.active_cell.as_mut()
+        {
+            cell.push_inline_math(slice);
+            table.end_byte = table.end_byte.max(range.end);
+            return;
+        }
+        if let Some(pending) = self.current_text.as_mut()
+            && (matches!(pending.kind, BlockKind::Heading { .. })
+                || !pending.buffer.inline_stack.is_empty()
+                || !pending.buffer.image_stack.is_empty())
+        {
+            pending.buffer.push_inline_math(slice);
+            pending.end_byte = pending.end_byte.max(range.end);
+            return;
+        }
+
+        if self.last_was_soft_break
+            && let Some(pending) = self.current_text.as_mut()
+        {
+            pending.buffer.pop_trailing_unspanned_space();
+        }
+        self.flush_text_block();
+
+        let trimmed = slice.trim();
+        if !trimmed.is_empty() {
+            let start_line = byte_to_line(self.line_starts, range.start);
+            let last_byte = range.end.saturating_sub(1);
+            let end_line = byte_to_line(self.line_starts, last_byte).max(start_line);
+            let ast = linum_math::parse_latex(trimmed);
+            self.blocks.push(RenderBlock {
+                kind: BlockKind::MathBlock { ast },
+                start_line,
+                end_line,
+                text: trimmed.to_string(),
+                spans: Vec::new(),
+            });
+        }
+        self.suppress_next_soft_break = true;
     }
 
     fn handle_task_marker(&mut self, is_checked: bool) {
@@ -623,13 +773,19 @@ impl<'a> ParseState<'a> {
         }
     }
 
-    fn start_inline(&mut self, style: InlineStyle, link_target: Option<String>) {
+    fn start_inline(
+        &mut self,
+        style: InlineStyle,
+        link_target: Option<String>,
+        range: &Range<usize>,
+    ) {
         if let Some(table) = self.current_table.as_mut()
             && let Some(cell) = table.active_cell.as_mut()
         {
             cell.start_inline(style, link_target);
             return;
         }
+        self.ensure_continuation_paragraph(range);
         if let Some(pending) = self.current_text.as_mut() {
             pending.buffer.start_inline(style, link_target);
         }
@@ -1149,5 +1305,90 @@ See ![Linum logo](logo.png) and ![](empty.png) and [![CI](badge.svg)](https://ci
         let long_url = format!("https://example.org/{}", "я".repeat(3_000));
         let sanitized = sanitize_link_url(&long_url);
         assert!(sanitized.len() <= MAX_LINK_URL_BYTES);
+    }
+
+    #[test]
+    fn parses_inline_and_display_latex_math_blocks_and_preserves_currency_prices() {
+        let md = "\
+Energy is $E = mc^2$ and costs $5 or $10.
+
+Consider:
+$$
+\\int_0^1 x^2\\,dx = \\frac{1}{3}
+$$
+**after** $x$.
+
+| Expr | Value |
+|---|---|
+| $\\alpha + \\beta$ | $$\\pi$$ |
+";
+        let blocks = parse_blocks(md);
+        assert_eq!(blocks.len(), 5);
+
+        // Paragraph 0: inline math for `E = mc^2`, currency `$5 or $10` stays plain text.
+        assert_eq!(blocks[0].kind, BlockKind::Paragraph);
+        assert_eq!(blocks[0].spans.len(), 1);
+        assert_eq!(blocks[0].spans[0].style, InlineStyle::Math);
+        assert!(blocks[0].spans[0].math_ast.is_some());
+        assert!(blocks[0].text.contains("$5 or $10"));
+
+        // Paragraph 1 ("Consider:"), MathBlock 2, continuation Paragraph 3 ("after x."), Table 4.
+        assert_eq!(blocks[1].kind, BlockKind::Paragraph);
+        assert_eq!(blocks[1].text, "Consider:");
+        assert!(matches!(blocks[2].kind, BlockKind::MathBlock { .. }));
+        assert!(blocks[2].text.contains(r"\int_0^1"));
+        assert_eq!(blocks[3].kind, BlockKind::Paragraph);
+        assert_eq!(blocks[3].text, "after x.");
+        assert!(
+            blocks[3]
+                .spans
+                .iter()
+                .any(|s| s.style == InlineStyle::Strong)
+        );
+        assert!(blocks[3].spans.iter().any(|s| s.style == InlineStyle::Math));
+
+        let BlockKind::Table { cells, .. } = &blocks[4].kind else {
+            assert!(matches!(blocks[4].kind, BlockKind::Table { .. }));
+            return;
+        };
+        assert_eq!(cells[2].spans[0].style, InlineStyle::Math);
+        assert_eq!(cells[3].spans[0].style, InlineStyle::Math);
+
+        // I4 regression: paragraph before DisplayMath must not overlap MathBlock's end_line.
+        assert!(blocks[1].end_line < blocks[2].start_line);
+
+        // C3 regression: tight list item containing DisplayMath must preserve trailing text.
+        let list_md = "- Before $$x^2$$ after\n";
+        let list_blocks = parse_blocks(list_md);
+        assert_eq!(list_blocks.len(), 3);
+        assert!(matches!(list_blocks[0].kind, BlockKind::ListItem { .. }));
+        assert!(matches!(list_blocks[1].kind, BlockKind::MathBlock { .. }));
+        assert_eq!(list_blocks[2].kind, BlockKind::Paragraph);
+        assert!(list_blocks[2].text.contains("after"));
+
+        // I3 regression: DisplayMath wrapped inside bold/link stays inline and preserves spans.
+        let wrapped_md = "**bold $$x^2$$ end** and [go $$y$$](https://linum.app)\n";
+        let wrapped = parse_blocks(wrapped_md);
+        assert_eq!(wrapped.len(), 1);
+        assert!(
+            wrapped[0]
+                .spans
+                .iter()
+                .any(|s| s.style == InlineStyle::Strong)
+        );
+        assert!(
+            wrapped[0]
+                .spans
+                .iter()
+                .any(|s| s.style == InlineStyle::Link)
+        );
+        assert_eq!(
+            wrapped[0]
+                .spans
+                .iter()
+                .filter(|s| s.style == InlineStyle::Math)
+                .count(),
+            2
+        );
     }
 }

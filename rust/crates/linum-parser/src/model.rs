@@ -1,6 +1,8 @@
 //! Rich intermediate representation for virtualized Markdown rendering,
 //! Table of Contents extraction, and exact `ScrollAnchor` line mapping.
 
+use linum_math::MathNode;
+
 /// Inline formatting kind mirrored 1:1 across the binary JNI wire protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -15,6 +17,8 @@ pub enum InlineStyle {
     Code = 4,
     /// Hyperlink (`[label](target)`).
     Link = 5,
+    /// Inline LaTeX math expression (`$...$`).
+    Math = 6,
 }
 
 impl InlineStyle {
@@ -26,6 +30,7 @@ impl InlineStyle {
             3 => Some(Self::Strikethrough),
             4 => Some(Self::Code),
             5 => Some(Self::Link),
+            6 => Some(Self::Math),
             _ => None,
         }
     }
@@ -42,6 +47,8 @@ pub struct InlineSpan {
     pub style: InlineStyle,
     /// Destination URL when `style == InlineStyle::Link` (`None` for all other styles).
     pub link_target: Option<String>,
+    /// Pre-parsed LaTeX AST when `style == InlineStyle::Math` (`None` for all other styles).
+    pub math_ast: Option<MathNode>,
 }
 
 /// Horizontal text alignment of a GFM table column.
@@ -125,6 +132,11 @@ pub enum BlockKind {
         row_count: u16,
         /// Flattened row-major cell list (length equals `column_count * row_count`).
         cells: Vec<TableCell>,
+    },
+    /// Display-mode LaTeX mathematical block (`$$...$$`) with pre-parsed AST.
+    MathBlock {
+        /// Parsed LaTeX mathematical AST rendered natively in vector graphics.
+        ast: MathNode,
     },
 }
 

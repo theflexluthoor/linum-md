@@ -11,6 +11,7 @@ publish = false
 
 [dependencies]
 linum-core.workspace = true
+linum-math.workspace = true
 pulldown-cmark.workspace = true
 thiserror.workspace = true
 
