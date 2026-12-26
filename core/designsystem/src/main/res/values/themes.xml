@@ -45,5 +45,7 @@
     <item name="linumSyntaxCodeBg">@color/linum_syntax_code_bg</item>
     <item name="linumSyntaxHtml">@color/linum_syntax_html</item>
     <item name="linumSyntaxPunctuation">@color/linum_syntax_punctuation</item>
+    <item name="linumSyntaxMathText">@color/linum_syntax_math_text</item>
+    <item name="linumSyntaxMathBg">@color/linum_syntax_math_bg</item>
   </style>
 </resources>

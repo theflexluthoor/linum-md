@@ -91,6 +91,16 @@ internal class EditorTokenSpan(val kind: MarkdownTokenKind, private val palette:
             MarkdownTokenKind.HTML_TAG -> {
                 tp.color = palette.syntaxHtml
             }
+
+            MarkdownTokenKind.MATH_DELIMITER -> {
+                tp.color = palette.syntaxMarker
+                tp.isFakeBoldText = true
+            }
+
+            MarkdownTokenKind.MATH_CONTENT -> {
+                tp.color = palette.syntaxMathText
+                tp.bgColor = palette.syntaxMathBg
+            }
         }
     }
 

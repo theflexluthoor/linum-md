@@ -18,4 +18,6 @@
   <attr name="linumSyntaxCodeBg" format="color" />
   <attr name="linumSyntaxHtml" format="color" />
   <attr name="linumSyntaxPunctuation" format="color" />
+  <attr name="linumSyntaxMathText" format="color" />
+  <attr name="linumSyntaxMathBg" format="color" />
 </resources>

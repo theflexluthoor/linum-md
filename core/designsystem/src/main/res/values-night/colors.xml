@@ -41,4 +41,6 @@
   <color name="linum_syntax_code_bg">#268FB89D</color>
   <color name="linum_syntax_html">#CFA782</color>
   <color name="linum_syntax_punctuation">#8A8A8A</color>
+  <color name="linum_syntax_math_text">#9BC4D8</color>
+  <color name="linum_syntax_math_bg">#249BC4D8</color>
 </resources>
