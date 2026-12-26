@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
@@ -18,10 +18,10 @@ authors = ["Linum MD Contributors"]
 
 [workspace.dependencies]
 jni = "0.22.5"
-linum-core = { version = "0.1.0", path = "crates/linum-core" }
-linum-highlight = { version = "0.1.0", path = "crates/linum-highlight" }
-linum-math = { version = "0.1.0", path = "crates/linum-math" }
-linum-parser = { version = "0.1.0", path = "crates/linum-parser" }
+linum-core = { version = "1.0.0", path = "crates/linum-core" }
+linum-highlight = { version = "1.0.0", path = "crates/linum-highlight" }
+linum-math = { version = "1.0.0", path = "crates/linum-math" }
+linum-parser = { version = "1.0.0", path = "crates/linum-parser" }
 pulldown-cmark = { version = "0.13.6", default-features = false }
 ropey = { version = "1.6.1", default-features = false, features = ["simd"] }
 thiserror = "2.0"

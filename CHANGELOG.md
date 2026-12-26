@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] – 2026-12-26
+
+### Added
+
+- Native offline LaTeX math rendering (`$...$` inline and `$$...$$` display equations) across the full stack: pure-Rust zero-dependency `linum-math` parser/AST binary codec (`#![forbid(unsafe_code)]`), `linum-parser` `LNMB` v2 math block & inline support, `linum-highlight` incremental multiline/inline LaTeX tokenization, `:core:native-bridge` v2 decoder, `:feature:editor` botanical math syntax styling, and `:feature:reader` native Skia vector Canvas + `InlineMathSpan` + A4 vector PDF math layout (`MathLayoutEngine`, `MathCanvasPainter`, `MathBlockView`).
+- Minimalist voluntary Support screen (`:feature:settings`: `SupportHostView`, `SupportUrlFormatter`; `:core:designsystem`: `ic_linum_info`; `app`: `BuildConfig.SUPPORT_URL` configured via `linum.supportUrl` in `gradle.properties`) reachable from the circle-`i` toolbar button beside Settings with equal-width Open (`Intent.ACTION_VIEW`, zero `INTERNET` permission) and Copy actions.
+- Dedicated offline Privacy Policy ([PRIVACY.md](PRIVACY.md)) and voluntary author support section in [README.md](README.md).
+
+### Changed
+
+- Replaced middle-dot (`·`) text separators in Settings column-width labels and About metadata with crisp vertical pipes (`|`).
+
+## [0.1.0] – 2026-12-25
+
 ### Added
 
 - Reproducible release pipeline (`gradle.properties` single-source release versioning, `app/build.gradle.kts` with `dependenciesInfo` and `vcsInfo` disabled for F-Droid, opt-in per-ABI APK splitting via `-Plinum.splits.abi=true`, fail-closed atomic env/`keystore.properties` v2/v3 signing, deterministic archive metadata; pinned Rust `1.100.1` toolchain with canonical `--remap-path-prefix` normalization in `LinumRustAndroidConventionPlugin`; `:core:native-bridge` consumer ProGuard rules; hardened `.github/workflows/release.yml` with least-privilege publishing and `SHA256SUMS.txt`; EN/RU F-Droid Fastlane metadata; `docs/RELEASING.md`) and final enterprise `README.md`, completing Stage 4.

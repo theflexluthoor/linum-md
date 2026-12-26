@@ -1,0 +1,3 @@
+Linum MD v1.0.0:
+- Native offline LaTeX math ($...$ and $$...$$) via pure-Rust linum-math parser and Skia vector rendering on screen and in exported A4 PDFs, plus editor syntax highlighting for inline and multiline math.
+- Added a minimalist voluntary Support screen (info icon beside Settings, zero network permissions) and refreshed Settings text separators with crisp vertical pipes.
