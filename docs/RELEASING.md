@@ -19,13 +19,13 @@ Linum MD is configured for clean, verifiable, reproducible builds across matchin
 
 ## 2. Local Release Builds
 
-### Universal Release APK (All 3 ABIs – `4.50 MiB`)
+### Universal Release APK (All 3 ABIs – `4.68 MiB`)
 
 ```bash
 ./gradlew assembleRelease --no-daemon
 ```
 
-### Per-ABI + Universal Release APKs (`2.29–2.77 MiB` per ABI)
+### Per-ABI + Universal Release APKs (`2.35–2.85 MiB` per ABI)
 
 ```bash
 ./gradlew assembleRelease -Plinum.splits.abi=true --no-daemon
@@ -34,12 +34,12 @@ Linum MD is configured for clean, verifiable, reproducible builds across matchin
 > Note: On Windows PowerShell 5.1, quote Gradle `-P` flags containing dots: `.\gradlew.bat assembleRelease '-Plinum.splits.abi=true' --no-daemon`.
 
 Outputs are written to `app/build/outputs/apk/release/`:
-- `app-arm64-v8a-release*.apk` (`2.68 MiB`)
-- `app-armeabi-v7a-release*.apk` (`2.29 MiB`)
-- `app-x86_64-release*.apk` (`2.77 MiB`)
-- `app-universal-release*.apk` (`4.50 MiB`)
+- `app-arm64-v8a-release*.apk` (`2.76 MiB`)
+- `app-armeabi-v7a-release*.apk` (`2.35 MiB`)
+- `app-x86_64-release*.apk` (`2.85 MiB`)
+- `app-universal-release*.apk` (`4.68 MiB`)
 
-### Google Play Android App Bundle (AAB – `4.88 MiB`)
+### Google Play Android App Bundle (AAB – `5.10 MiB`)
 
 ```bash
 ./gradlew bundleRelease --no-daemon
@@ -80,9 +80,9 @@ base64 -w 0 release.keystore
 2. Bump `linum.versionCode` and `linum.versionName` in `gradle.properties`, update `CHANGELOG.md`, and add `fastlane/metadata/android/{en-US,ru-RU}/changelogs/<versionCode>.txt`.
 3. Commit, tag, and push:
    ```bash
-   git tag -a v0.1.0 -m "Release Linum MD v0.1.0"
+   git tag -a v1.0.0 -m "Release Linum MD v1.0.0"
    git push origin main
-   git push origin v0.1.0
+   git push origin v1.0.0
    ```
 4. `.github/workflows/release.yml` validates tag-to-`gradle.properties` parity, runs all Rust and Android verification gates (`fmt`, `clippy`, `test`, `cargo-deny`, `spotlessCheck`, unit tests, `lintDebug`, `lintVitalRelease`), builds signed per-ABI APKs, universal APK, and AAB, verifies zero network permissions, computes `SHA256SUMS.txt`, and publishes the GitHub Release from a dedicated least-privilege job.
 

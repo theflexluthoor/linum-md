@@ -35,6 +35,6 @@ body:
     id: environment
     attributes:
       label: Device & Android Version
-      placeholder: "e.g. Pixel 8, Android 15, Linum MD 0.1.0"
+      placeholder: "e.g. Pixel 8, Android 15, Linum MD 1.0.0"
     validations:
       required: true

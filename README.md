@@ -17,8 +17,9 @@ Named after *linum* (flax / linen), the application pairs serene botanical chrom
 - **Smooth Two-Finger Pinch-to-Zoom (`70%–220%`):** Hardware-scaled gesture preview at up to 120 fps followed by crisp typographic reflow anchored to the focal line, a floating percentage badge with 1-tap `100%` reset, and persistent zoom that never alters saved files or PDF exports.
 - **Frictionless Local Files & Folders (Zero Forced Vaults):** Open any `.md` / `.markdown` file from a file manager or messenger, browse and pin any local folder via Android SAF, create new documents in one tap, and rely on atomic saves backed by a local `LNRJ` crash-recovery journal.
 - **High-Speed Native Reading Mode:** Virtualized `RecyclerView` renderer for CommonMark + GFM (headings `H1–H6`, paragraphs, inline styles, safe scheme-allowlisted links, blockquotes, nested lists, interactive task checkboxes, fenced code blocks with 1-tap copy, thematic breaks, and GFM tables), plus a Table of Contents sheet and fast Rust Unicode search.
-- **Viewport-Only Markdown Editor:** Live incremental syntax highlighting computed strictly for visible lines in Rust (`linum-highlight`), a compact quick-formatting bar above the keyboard (Heading, Bold, Italic, List, Checkbox, Link, Code, Quote, and Rust-backed Undo/Redo), plain-text paste hygiene, and hardware keyboard shortcuts (`Ctrl+Z/Y/B/I/K`).
-- **Strictly Offline Native A4 PDF Export:** Renders vector PDF pages directly from Rust `RenderBlock`s via Android's built-in `PdfDocument` on pure `#FFFFFF` / `#000000` paper at invariant `100%` print typography – with orphan-heading protection, line-safe pagination, wrapped code blocks, and repeating GFM table headers.
+- **Native Offline LaTeX Math (`$...$` & `$$...$$`):** Pure-Rust, zero-dependency LaTeX parser (`linum-math`) and native Skia vector renderer supporting fractions, roots, scripts, large operators (`\sum`, `\int`, `\lim`), matrices/cases/aligned environments, Greek letters, accents, and math fonts – rendered crisply on both screen and exported A4 PDFs with zero `WebView`.
+- **Viewport-Only Markdown Editor:** Live incremental syntax highlighting computed strictly for visible lines in Rust (`linum-highlight`, including inline and multi-line `$$...$$` math), a compact quick-formatting bar above the keyboard (Heading, Bold, Italic, List, Checkbox, Link, Code, Quote, and Rust-backed Undo/Redo), plain-text paste hygiene, and hardware keyboard shortcuts (`Ctrl+Z/Y/B/I/K`).
+- **Strictly Offline Native A4 PDF Export:** Renders vector PDF pages directly from Rust `RenderBlock`s via Android's built-in `PdfDocument` on pure `#FFFFFF` / `#000000` paper at invariant `100%` print typography – with vector LaTeX equations, orphan-heading protection, line-safe pagination, wrapped code blocks, and repeating GFM table headers.
 - **Minimalist Settings & Flicker-Free Cold-Start Theme:** System / Light / Dark chrome theme applied synchronously from a `28 B` atomic `LNRP` v2 preferences store before the first frame, discrete `5%` zoom controls, Reading font (`Sans` / `Serif` / `Monospace`), Editing font (`Standard` / `Monospace`), and editorial column width (`560 dp` / `680 dp` / `860 dp` / `Full`).
 
 ---
@@ -29,9 +30,9 @@ Measured directly from clean release builds (`docs/PERFORMANCE.md`):
 
 | Metric | Measured Result |
 |---|---|
-| Release APK (universal, 3 ABIs) | **4.50 MiB** (`4,718,520 B`) |
-| Release APK (single ABI – `arm64-v8a`) | **2.68 MiB** (`armeabi-v7a`: **2.29 MiB**, `x86_64`: **2.77 MiB**) |
-| Release AAB (Google Play Bundle) | **4.88 MiB** (`5,122,281 B`) |
+| Release APK (universal, 3 ABIs) | **4.68 MiB** (`4,905,111 B`) |
+| Release APK (single ABI – `arm64-v8a`) | **2.76 MiB** (`armeabi-v7a`: **2.35 MiB**, `x86_64`: **2.85 MiB**) |
+| Release AAB (Google Play Bundle) | **5.10 MiB** (`5,350,269 B`) |
 | 1 MiB Markdown open into Rust `Rope` | **5.56 ms** (~188.6 MiB/s) |
 | 1 MiB full CommonMark + GFM parse (21,406 blocks) | **96.22 ms** (`LNMB` binary encode: **8.96 ms**) |
 | 60-line viewport highlight (10,000-line doc) | **0.114 ms** (`0.216 ms` with live mid-file edit) |
@@ -45,8 +46,9 @@ Linum MD uses a strictly layered multi-module Android workspace paired with a mu
 
 - **Rust Core (`rust/crates/`):**
   - `linum-core` – `Rope` text buffer (`ropey`), UTF-8/UTF-16 indexing, bounded Undo/Redo with word coalescing, and linear-time Unicode KMP search (`#![forbid(unsafe_code)]`).
-  - `linum-parser` – single-pass CommonMark + GFM parser (`pulldown-cmark`) and validated `LNMB` v1 binary wire codec (`#![forbid(unsafe_code)]`).
-  - `linum-highlight` – incremental block-state and inline Markdown tokenizer emitting flat UTF-16 span arrays (`#![forbid(unsafe_code)]`).
+  - `linum-math` – zero-dependency LaTeX math parser, symbol tables, and bounded binary AST codec (`#![forbid(unsafe_code)]`).
+  - `linum-parser` – single-pass CommonMark + GFM + LaTeX math parser (`pulldown-cmark`) and validated `LNMB` v2 binary wire codec (`#![forbid(unsafe_code)]`).
+  - `linum-highlight` – incremental block-state and inline Markdown/LaTeX tokenizer emitting flat UTF-16 span arrays (`#![forbid(unsafe_code)]`).
   - `linum-jni` – thin, panic-isolated `jni 0.22` bridge exporting `liblinum_jni.so`.
 - **Android Modules:**
   - `core:model`, `core:designsystem`, `core:native-bridge`, `core:storage`
@@ -95,10 +97,10 @@ cargo deny --locked check
 # Fast local single-ABI build for an ARM64 device
 ./gradlew assembleDebug -Plinum.rust.targets=arm64-v8a
 
-# Reproducible universal Release APK (~4.50 MiB)
+# Reproducible universal Release APK (~4.68 MiB)
 ./gradlew assembleRelease
 
-# Reproducible per-ABI + universal Release APKs (2.29–2.77 MiB per ABI)
+# Reproducible per-ABI + universal Release APKs (2.35–2.85 MiB per ABI)
 ./gradlew assembleRelease -Plinum.splits.abi=true
 
 # Google Play Android App Bundle (AAB)
@@ -112,9 +114,18 @@ See [docs/RELEASING.md](docs/RELEASING.md) for signing environment variables, Gi
 ## Security, Privacy & Contributing
 
 - **Strictly offline:** `android.permission.INTERNET` is explicitly removed in `app/src/main/AndroidManifest.xml` (`tools:node="remove"`), `allowBackup="false"` is enforced, and CI fails closed if any dependency attempts to add network access.
+- **Privacy policy:** See [PRIVACY.md](PRIVACY.md).
 - **Security policy:** See [SECURITY.md](SECURITY.md) for vulnerability reporting and security guarantees.
 - **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - **Changelog & Licenses:** See [CHANGELOG.md](CHANGELOG.md) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+## Support the Author
+
+Linum MD is completely free and open-source – with no ads, subscriptions, or paywalls. If you enjoy using the app and would like to support its author, you can leave a voluntary contribution here:
+
+- **YooMoney (Russia only – Russian domestic banks and SBP):** <https://yoomoney.ru/to/4100119720318562>
+
+> Support is strictly voluntary and available **from Russia only** via Russian domestic banks and SBP.
 
 ## License
 

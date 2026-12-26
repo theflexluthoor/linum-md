@@ -14,7 +14,7 @@ Linum MD is architected as a strictly offline, memory-safe local document tool:
 
 | Version | Supported |
 |---|---|
-| `main` (pre-release) | Yes |
+| `1.0.x` | Yes |
 
 ## Reporting a Vulnerability
 

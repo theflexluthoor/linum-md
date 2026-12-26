@@ -41,8 +41,8 @@ Workload: **1,048,894 bytes** (`1.00 MiB`), **51,987 lines**, **21,406 parsed `R
 |---|---|---|
 | `Document::from_text` (`Rope` open) | **5.56 ms** | ~188.6 MiB/s |
 | `parse_blocks` (CommonMark + GFM full parse) | **96.22 ms** | ~10.9 MiB/s (21,406 blocks) |
-| `encode_blocks` (`LNMB` v1 binary serialization) | **8.96 ms** | 1,501,490 wire bytes (~167.6 MiB/s) |
-| `decode_blocks` (`LNMB` v1 validated decode) | **21.90 ms** | 21,406 blocks lossless round-trip |
+| `encode_blocks` (`LNMB` v2 binary serialization) | **8.96 ms** | 1,501,490 wire bytes (~167.6 MiB/s) |
+| `decode_blocks` (`LNMB` v2 validated decode) | **21.90 ms** | 21,406 blocks lossless round-trip |
 | `search_document` (case-insensitive Unicode KMP) | **86.22 ms** | 3,058 matches (`O(n + m)`, ReDoS-immune) |
 
 ### 2.2. 10,000-Line Incremental Syntax Highlighter (`linum-highlight`)
@@ -61,8 +61,10 @@ Workload: **10,000 lines** mixed headings, bold/code inline spans, emoji, taskli
 
 Run automatically on every CI and local verification pass (`cargo test --workspace --locked`):
 
+- **`linum-math/tests/math_tests.rs`**
+  - Deterministic PRNG fuzzing across **1,000 generated LaTeX math expressions** plus adversarial depth/node-count/oversized-input degradation and malformed/truncated binary AST codec rejection – asserting bounded allocation and panic-freedom (`#![forbid(unsafe_code)]`).
 - **`linum-parser/tests/adversarial_stress.rs`**
-  - Deterministic PRNG fuzzing across **2,000 generated Markdown documents** combining CommonMark + GFM syntax, Cyrillic, CJK, combining marks, surrogate-pair emoji (`🌿`, `👨‍👩‍👧‍👦`), CRLF, `\u{2028}`, and control bytes – asserting monotonic line anchors, valid UTF-16 char boundaries (never splitting surrogate pairs), table cell limits, and lossless `LNMB` v1 encode/decode round-trips.
+  - Deterministic PRNG fuzzing across **2,000 generated Markdown documents** combining CommonMark + GFM syntax, Cyrillic, CJK, combining marks, surrogate-pair emoji (`🌿`, `👨‍👩‍👧‍👦`), CRLF, `\u{2028}`, and control bytes – asserting monotonic line anchors, valid UTF-16 char boundaries (never splitting surrogate pairs), table cell limits, and lossless `LNMB` v2 encode/decode round-trips.
   - Binary decoder fuzzing across **2,500+ truncated, bit-flipped, random, and OOM-length-prefix payloads** – guaranteeing panic-freedom and bounded allocation.
   - Pathological inputs: 500-deep nested blockquotes (`u8::MAX` saturation), 200-deep nested lists, 25,000 repeated unmatched emphasis tokens (`*a `), 40,000 bracket tokens (`[` / `](`), 10,000 consecutive backticks, an oversized `200 x 600` (120,000-cell) GFM table capped safely at `MAX_DECODE_TABLE_CELLS`, and a **2 MiB** realistic document full-equality round-trip.
 - **`linum-highlight/tests/adversarial_stress.rs`**
@@ -76,28 +78,28 @@ Run automatically on every CI and local verification pass (`cargo test --workspa
 
 Measured directly from Gradle outputs (`./gradlew assembleDebug bundleRelease --no-daemon` and `./gradlew assembleRelease -Plinum.splits.abi=true --no-daemon`, AGP `9.1.1`, R8 `isMinifyEnabled = true`, `isShrinkResources = true`, Rust `1.100.1` `opt-level = "s"` + `lto = "fat"` + stripped symbols).
 
-### 4.1. Total APK & AAB Footprint
+### 4.1. Total APK & AAB Footprint (`v1.0.0`)
 
 | Artifact | Total Size | Target (`3–6 MB` per ABI) | `INTERNET` Permission |
 |---|---|---|---|
-| `app-debug.apk` (universal, 3 ABIs) | **13,585,702 B** (`12.96 MiB`) | Dev build (unminified) | **Absent (`False`)** |
-| `app-universal-release-unsigned.apk` (all 3 ABIs) | **4,718,520 B** (`4.50 MiB`) | **Met even universally** | **Absent (`False`)** |
-| `app-arm64-v8a-release-unsigned.apk` (`-Plinum.splits.abi=true`) | **2,808,995 B** (`2.68 MiB`) | **Below 3 MiB** | **Absent (`False`)** |
-| `app-armeabi-v7a-release-unsigned.apk` (`-Plinum.splits.abi=true`) | **2,399,245 B** (`2.29 MiB`) | **Below 3 MiB** | **Absent (`False`)** |
-| `app-x86_64-release-unsigned.apk` (`-Plinum.splits.abi=true`) | **2,899,744 B** (`2.77 MiB`) | **Below 3 MiB** | **Absent (`False`)** |
-| `app-release.aab` (Google Play App Bundle, all 3 ABIs) | **5,122,281 B** (`4.88 MiB`) | **Play Store dynamic ABI delivery** | **Absent (`False`)** |
+| `app-universal-debug.apk` (universal, 3 ABIs) | **14,099,026 B** (`13.45 MiB`) | Dev build (unminified) | **Absent (`False`)** |
+| `app-universal-release-unsigned.apk` (all 3 ABIs) | **4,905,111 B** (`4.68 MiB`) | **Met even universally** | **Absent (`False`)** |
+| `app-arm64-v8a-release-unsigned.apk` (`-Plinum.splits.abi=true`) | **2,894,378 B** (`2.76 MiB`) | **Below 3 MiB** | **Absent (`False`)** |
+| `app-armeabi-v7a-release-unsigned.apk` (`-Plinum.splits.abi=true`) | **2,463,588 B** (`2.35 MiB`) | **Below 3 MiB** | **Absent (`False`)** |
+| `app-x86_64-release-unsigned.apk` (`-Plinum.splits.abi=true`) | **2,988,031 B** (`2.85 MiB`) | **Below 3 MiB** | **Absent (`False`)** |
+| `app-release.aab` (Google Play App Bundle, all 3 ABIs) | **5,350,269 B** (`5.10 MiB`) | **Play Store dynamic ABI delivery** | **Absent (`False`)** |
 
-### 4.2. Component Breakdown (Release Universal APK – `4.50 MiB`)
+### 4.2. Component Breakdown (Release Universal APK – `4.68 MiB`)
 
 | APK Component | Uncompressed | Compressed in APK | Share of Release APK |
 |---|---:|---:|---:|
-| `classes.dex` (R8 minified) | 1,342,924 B (`1.28 MiB`) | 671,596 B (`656 KiB`) | 14.2% |
-| `resources.arsc` (shrunk) | 662,724 B (`647 KiB`) | 662,724 B (`647 KiB`) | 14.0% |
-| `res/` (vector drawables, layouts) | 480,186 B (`469 KiB`) | 242,022 B (`236 KiB`) | 5.1% |
-| `lib/arm64-v8a/liblinum_jni.so` | 1,105,416 B (`1.05 MiB`) | 1,105,416 B (`1.05 MiB`) | 23.4% |
-| `lib/armeabi-v7a/liblinum_jni.so` | 695,664 B (`679 KiB`) | 695,664 B (`679 KiB`) | 14.7% |
-| `lib/x86_64/liblinum_jni.so` | 1,196,168 B (`1.14 MiB`) | 1,196,168 B (`1.14 MiB`) | 25.4% |
-| Manifest, metadata, ZIP directory | 84,600 B (`83 KiB`) | 25,005 B (`24 KiB`) + ZIP overhead | 3.2% |
+| `classes.dex` (R8 minified) | 1,382,772 B (`1.32 MiB`) | 692,239 B (`676 KiB`) | 14.1% |
+| `resources.arsc` (shrunk) | 668,976 B (`653 KiB`) | 668,976 B (`653 KiB`) | 13.6% |
+| `res/` (vector drawables, layouts) | 481,298 B (`470 KiB`) | 242,450 B (`237 KiB`) | 4.9% |
+| `lib/arm64-v8a/liblinum_jni.so` | 1,167,728 B (`1.11 MiB`) | 1,167,728 B (`1.11 MiB`) | 23.8% |
+| `lib/armeabi-v7a/liblinum_jni.so` | 736,936 B (`720 KiB`) | 736,936 B (`720 KiB`) | 15.0% |
+| `lib/x86_64/liblinum_jni.so` | 1,261,384 B (`1.20 MiB`) | 1,261,384 B (`1.20 MiB`) | 25.7% |
+| Manifest, metadata, ZIP directory | 84,503 B (`83 KiB`) | 24,910 B (`24 KiB`) + ZIP overhead | 2.8% |
 
 Note: Native `.so` libraries are packaged uncompressed and page-aligned inside the APK (`extractNativeLibs = false` behavior on Android 6+) so Android maps `liblinum_jni.so` directly from the APK via `mmap` without copying files to internal storage on install.
 
