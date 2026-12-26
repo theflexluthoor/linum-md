@@ -89,13 +89,18 @@ jobs:
       - name: Verify formatting, unit tests, lint & Debug APK
         run: ./gradlew spotlessCheck :core:model:test testDebugUnitTest lintDebug assembleDebug --stacktrace
 
-      - name: Verify zero INTERNET permission in merged manifest (fail-closed XML check)
+      - name: Verify zero network permissions in merged manifest (fail-closed XML check)
         run: |
           python3 - <<'PY'
           import pathlib
           import sys
           import xml.etree.ElementTree as ET
 
+          forbidden = {
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.ACCESS_WIFI_STATE",
+          }
           manifest = pathlib.Path(
               "app/build/intermediates/merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml"
           )
@@ -110,9 +115,10 @@ jobs:
               for tag in ("uses-permission", "uses-permission-sdk-23")
               for elem in root.findall(tag)
           ]
-          if "android.permission.INTERNET" in perms:
-              print("ERROR: android.permission.INTERNET detected in merged manifest!", file=sys.stderr)
+          found_forbidden = sorted(forbidden.intersection(perms))
+          if found_forbidden:
+              print(f"ERROR: Forbidden network permissions {found_forbidden} detected in merged manifest!", file=sys.stderr)
               sys.exit(1)
 
-          print(f"OK: Merged manifest verified ({len(perms)} permissions, zero INTERNET).")
+          print(f"OK: Merged manifest verified ({len(perms)} permissions, zero network permissions).")
           PY

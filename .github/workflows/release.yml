@@ -84,6 +84,11 @@ jobs:
               echo "ERROR: Git tag '${TAG_NAME}' does not match linum.versionName='${PROP_VER_NAME}' in gradle.properties." >&2
               exit 1
             fi
+            RUST_VER="$(awk '/^\[workspace\.package\]/{in_pkg=1; next} /^\[/{in_pkg=0} in_pkg && /^version[[:space:]]*=/{gsub(/[" \r\n]/, "", $0); sub(/^version=/, "", $0); print $0; exit}' rust/Cargo.toml)"
+            if [[ "${VER_NAME}" != "${RUST_VER}" ]]; then
+              echo "ERROR: Git tag '${TAG_NAME}' does not match rust/Cargo.toml workspace version '${RUST_VER}'." >&2
+              exit 1
+            fi
           else
             VER_NAME="${INPUT_VERSION_NAME:-${PROP_VER_NAME}}"
             VER_CODE="${INPUT_VERSION_CODE:-${PROP_VER_CODE}}"
