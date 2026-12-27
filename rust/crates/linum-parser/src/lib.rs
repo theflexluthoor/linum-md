@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod codec;
+mod latex_delims;
 mod model;
 mod parser;
 

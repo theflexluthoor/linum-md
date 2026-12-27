@@ -37,6 +37,8 @@ pub fn parse_document(document: &Document) -> Vec<RenderBlock> {
 /// Parses a Markdown document (`CommonMark` + GFM tables, strikethrough, tasklists, and LaTeX math)
 /// into ordered [`RenderBlock`] entries anchored to exact zero-based source lines.
 pub fn parse_blocks(source: &str) -> Vec<RenderBlock> {
+    let normalized = crate::latex_delims::normalize_latex_delimiters(source);
+    let source = normalized.as_ref();
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
@@ -1390,5 +1392,135 @@ $$
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn parses_latex_paren_and_bracket_math_preserving_lines_and_code() {
+        let md = concat!(
+            "Derivative \\( y' \\) and \\(a\\)\\(b\\) here.\n",
+            "\n",
+            "\\[\n",
+            "E = mc^2 \\tag{1}\n",
+            "\\]\n",
+            "\n",
+            "After line 6.\n",
+            "\n",
+            "`\\(not math\\)` and [link](https://linum.app) and \\[esc](https://linum.app)\n",
+            "\n",
+            "```\n",
+            "\\[not math\\]\n",
+            "```\n",
+            "<!-- \\(comment\\) -->\n",
+            "Escaped \\\\(not math\\)\n",
+            "Cost \\( \\text{price } $5 \\) done.\n",
+        );
+        let blocks = parse_blocks(md);
+
+        // Paragraph 0 has three inline math spans (`y'`, `a`, `b`).
+        assert_eq!(blocks[0].kind, BlockKind::Paragraph);
+        assert_eq!(blocks[0].start_line, 0);
+        let p0_math_count = blocks[0]
+            .spans
+            .iter()
+            .filter(|s| s.style == InlineStyle::Math && s.math_ast.is_some())
+            .count();
+        assert_eq!(p0_math_count, 3);
+
+        // Display block `\[ ... \]` stays strictly anchored to lines 2..=4.
+        assert_eq!(blocks[1].start_line, 2);
+        assert_eq!(blocks[1].end_line, 4);
+        assert!(matches!(
+            blocks[1].kind,
+            BlockKind::MathBlock {
+                ast: linum_math::MathNode::Tagged { starred: false, .. }
+            }
+        ));
+
+        // Paragraph after `\[...\]` stays anchored to exact line 6!
+        assert_eq!(blocks[2].kind, BlockKind::Paragraph);
+        assert_eq!(blocks[2].text, "After line 6.");
+        assert_eq!(blocks[2].start_line, 6);
+
+        // Inline code and escaped link `\[esc](...)` are untouched.
+        assert_eq!(blocks[3].kind, BlockKind::Paragraph);
+        assert!(blocks[3].spans.iter().all(|s| s.style != InlineStyle::Math));
+        assert!(blocks[3].text.contains("\\(not math\\)"));
+
+        // Fenced code block preserves `\[not math\]` verbatim.
+        assert!(matches!(blocks[4].kind, BlockKind::CodeBlock { .. }));
+        assert!(blocks[4].text.contains(r"\[not math\]"));
+
+        // Final paragraph: `\\(` stays literal, while `\(...\)` containing bare `$` parses cleanly.
+        let tail = blocks.last();
+        assert!(tail.is_some());
+        if let Some(last) = tail {
+            assert_eq!(
+                last.spans
+                    .iter()
+                    .filter(|s| s.style == InlineStyle::Math)
+                    .count(),
+                1
+            );
+            assert!(last.text.contains("price"));
+        }
+    }
+
+    #[test]
+    fn normalizes_latex_delimiters_safely_across_quotes_links_lists_and_unclosed_dollars() {
+        // Review regressions: C2 (fence inside blockquote), C3 (escaped link before `\[x\]`),
+        // C4 (list continuation math), I5 (backticked closer inside `\(...\)`), I6 (unclosed `$$`).
+        let edge_md = concat!(
+            "> ```\n",
+            "> \\(code\\)\n",
+            "> ```\n",
+            "\n",
+            "See \\[link](https://linum.app) and \\[x\\].\n",
+            "\n",
+            "10. Item\n",
+            "    \\(y'\\)\n",
+            "\n",
+            "Price $$100\n",
+            "\n",
+            "After unclosed \\(z\\).\n",
+            "\n",
+            "\\(a `\\)` b\\)\n",
+            "\n",
+            "\\(\ny'\n\\)\n",
+        );
+        let edge_blocks = parse_blocks(edge_md);
+        // C2: fenced code inside blockquote keeps `\(code\)` literal.
+        assert!(
+            edge_blocks
+                .iter()
+                .any(|b| matches!(b.kind, BlockKind::CodeBlock { .. })
+                    && b.text.contains(r"\(code\)"))
+        );
+        // C3: escaped link is NOT swallowed into display math; `\[x\]` IS a math block.
+        assert!(
+            edge_blocks
+                .iter()
+                .any(|b| b.kind == BlockKind::Paragraph && b.text.contains("https://linum.app"))
+        );
+        assert!(
+            edge_blocks
+                .iter()
+                .any(|b| matches!(b.kind, BlockKind::MathBlock { .. }))
+        );
+        // C4: list-continuation `\(y'\)` parses as inline math.
+        assert!(
+            edge_blocks
+                .iter()
+                .any(|b| b.spans.iter().any(|s| s.style == InlineStyle::Math)
+                    && b.text.contains("y'"))
+        );
+        // I6: unclosed `$$100` resets on blank line so `\(z\)` still parses as math.
+        assert!(edge_blocks.iter().any(|b| b.text.contains("After unclosed")
+            && b.spans.iter().any(|s| s.style == InlineStyle::Math)));
+        // I5: backticked `\)` inside `\(...\)` does not prematurely close inline math.
+        assert!(edge_blocks.iter().any(|b| {
+            b.spans
+                .iter()
+                .any(|s| s.style == InlineStyle::Math && b.text.contains(r"\)"))
+        }));
     }
 }
