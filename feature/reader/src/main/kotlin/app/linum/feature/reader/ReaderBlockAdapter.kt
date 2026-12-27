@@ -17,7 +17,8 @@ internal class ReaderBlockAdapter(
     private val palette: ReaderThemePalette,
     private val onLinkTapped: (String) -> Unit,
     private val onTaskToggled: (blockIndex: Int, item: RenderBlock.ListItem, newChecked: Boolean) -> Unit,
-    private val onCopyCode: (String) -> Boolean
+    private val onCopyCode: (String) -> Boolean,
+    private val onCopyLatex: (String) -> Boolean
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private val blocks: ArrayList<RenderBlock> = ArrayList()
@@ -139,7 +140,7 @@ internal class ReaderBlockAdapter(
             }
 
             TYPE_MATH_BLOCK -> {
-                val view = MathBlockView(ctx, palette).apply { layoutParams = lp }
+                val view = MathBlockView(ctx, palette, onCopyLatex).apply { layoutParams = lp }
                 MathBlockHolder(view)
             }
 

@@ -6,6 +6,7 @@
   <string name="reader_table_summary">Таблица: строк – %1$d, столбцов – %2$d. %3$s</string>
   <string name="reader_table_truncated">Показаны первые %1$d из %2$d строк для плавного чтения.</string>
   <string name="reader_math_formula_cd">Математическая формула: %1$s</string>
+  <string name="reader_copy_latex_action">Копировать исходник LaTeX</string>
   <string name="reader_zoom_percent">%1$d%%</string>
   <string name="reader_zoom_default_cd">Масштаб: %1$d%%</string>
   <string name="reader_zoom_reset_cd">Масштаб: %1$d%%. Нажмите, чтобы сбросить до 100%%.</string>

@@ -25,6 +25,8 @@
   <string name="doc_pdf_table_truncated">Показаны первые %1$d из %2$d строк.</string>
   <string name="doc_code_copied">Код скопирован в буфер обмена.</string>
   <string name="doc_code_copy_failed">Блок кода слишком велик для копирования в буфер обмена.</string>
+  <string name="doc_latex_copied">Формула LaTeX скопирована в буфер обмена.</string>
+  <string name="doc_latex_copy_failed">Формула слишком велика для копирования в буфер обмена.</string>
   <string name="support_link_copied">Ссылка скопирована в буфер обмена.</string>
   <string name="support_link_copy_failed">Не удалось скопировать ссылку в буфер обмена.</string>
   <string name="doc_task_readonly">Документ открыт только для чтения – сохраните копию для изменения задач.</string>

@@ -893,6 +893,16 @@ class MainActivity : AppCompatActivity() {
                 override fun onCodeBlockCopyFailed() {
                     showSnackbar(getString(R.string.doc_code_copy_failed))
                 }
+
+                override fun onLatexCopied(latex: String) {
+                    if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+                        showSnackbar(getString(R.string.doc_latex_copied))
+                    }
+                }
+
+                override fun onLatexCopyFailed() {
+                    showSnackbar(getString(R.string.doc_latex_copy_failed))
+                }
             }
         )
 

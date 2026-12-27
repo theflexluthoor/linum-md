@@ -5,24 +5,32 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.util.TypedValue
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat
 import app.linum.core.model.ColumnWidthPreference
 import app.linum.core.model.RenderBlock
 import app.linum.core.model.ZoomState
 import kotlin.math.ceil
 
 /**
- * Native Skia vector renderer for display-mode LaTeX mathematical blocks (`$$...$$`).
+ * Native Skia vector renderer for display-mode LaTeX mathematical blocks (`$$...$$`, `\[...\]`).
  *
  * Centers equations cleanly inside the user's [ColumnWidthPreference] measure on the strict
- * `#FFFFFF`/`#000000` document canvas, scrolls smoothly horizontally when wide equations exceed
- * the viewport width, reflows crisply on pinch-to-zoom, and highlights search hits.
+ * `#FFFFFF`/`#000000` document canvas (pinning `\tag{...}` labels flush-right when room permits),
+ * scrolls smoothly horizontally when wide equations exceed the viewport width, reflows crisply on
+ * pinch-to-zoom, highlights search hits, and supports long-press copy of the raw LaTeX source.
  */
 @SuppressLint("ViewConstructor")
-internal class MathBlockView(context: Context, private val palette: ReaderThemePalette) : FrameLayout(context) {
+internal class MathBlockView(
+    context: Context,
+    private val palette: ReaderThemePalette,
+    private val onCopyLatex: (String) -> Boolean
+) : FrameLayout(context) {
 
     private val horizontalScroll: HorizontalScrollView
     private val mathCanvas: VectorMathCanvasView
@@ -38,7 +46,7 @@ internal class MathBlockView(context: Context, private val palette: ReaderThemeP
     private var boundColumnWidth: ColumnWidthPreference = ColumnWidthPreference.STANDARD
 
     init {
-        mathCanvas = VectorMathCanvasView(context, palette)
+        mathCanvas = VectorMathCanvasView(context, palette, onCopyLatex)
         horizontalScroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = true
             isFillViewport = true
@@ -118,7 +126,11 @@ internal class MathBlockView(context: Context, private val palette: ReaderThemeP
         )
     }
 
-    private class VectorMathCanvasView(context: Context, private val palette: ReaderThemePalette) : View(context) {
+    private class VectorMathCanvasView(
+        context: Context,
+        private val palette: ReaderThemePalette,
+        private val onCopyLatex: (String) -> Boolean
+    ) : View(context) {
         private val measurer = AndroidMathTextMeasurer()
         private val painter = MathCanvasPainter()
         private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -127,7 +139,26 @@ internal class MathBlockView(context: Context, private val palette: ReaderThemeP
         private val padV: Float = palette.dpF(10f)
 
         private var layoutBox: MathBox = MathBox.Empty()
+        private var currentLatex: String = ""
         private var highlightColor: Int? = null
+
+        init {
+            isLongClickable = true
+            setOnLongClickListener { view ->
+                if (currentLatex.isNotEmpty() && onCopyLatex(currentLatex)) {
+                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    true
+                } else {
+                    false
+                }
+            }
+            ViewCompat.replaceAccessibilityAction(
+                this,
+                AccessibilityActionCompat.ACTION_LONG_CLICK,
+                context.getString(R.string.reader_copy_latex_action),
+                null
+            )
+        }
 
         fun bind(
             block: RenderBlock.MathBlock,
@@ -135,6 +166,7 @@ internal class MathBlockView(context: Context, private val palette: ReaderThemeP
             searchHighlight: ReaderSearchHighlight,
             isActiveMatchBlock: Boolean
         ) {
+            currentLatex = block.latex
             val baseSizePx = TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_SP,
                 ReaderTypography.mathDisplayTextSp(zoom),
@@ -179,12 +211,36 @@ internal class MathBlockView(context: Context, private val palette: ReaderThemeP
 
         override fun onDraw(canvas: Canvas) {
             val box = layoutBox
+            val baselineY = padV + box.ascent
+            val hl = highlightColor
+
+            if (box is MathBox.TaggedBox) {
+                val sideClearance = box.tag.width + box.gap + padH
+                if (width >= box.body.width + sideClearance * 2f) {
+                    val bodyOriginX = (width - box.body.width) / 2f
+                    val tagOriginX = width - padH - box.tag.width
+                    if (hl != null) {
+                        highlightPaint.color = hl
+                        canvas.drawRoundRect(
+                            (bodyOriginX - padH).coerceAtLeast(0f),
+                            padV * 0.4f,
+                            (tagOriginX + box.tag.width + padH).coerceAtMost(width.toFloat()),
+                            height - padV * 0.4f,
+                            palette.dpF(6f),
+                            palette.dpF(6f),
+                            highlightPaint
+                        )
+                    }
+                    painter.draw(canvas, box.body, bodyOriginX, baselineY, palette.docText)
+                    painter.draw(canvas, box.tag, tagOriginX, baselineY, palette.docText)
+                    return
+                }
+            }
+
             val contentW = box.width + padH * 2f
             val leftOffset = ((width - contentW) / 2f).coerceAtLeast(0f)
             val originX = leftOffset + padH
-            val baselineY = padV + box.ascent
 
-            val hl = highlightColor
             if (hl != null) {
                 highlightPaint.color = hl
                 canvas.drawRoundRect(

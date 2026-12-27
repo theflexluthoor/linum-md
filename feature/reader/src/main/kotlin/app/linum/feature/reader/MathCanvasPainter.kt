@@ -108,6 +108,55 @@ internal class MathCanvasPainter {
             is MathBox.DelimiterBox -> drawDelimiter(canvas, box, x, baselineY)
 
             is MathBox.AccentBox -> drawAccent(canvas, box, x, baselineY)
+
+            is MathBox.PrimeBox -> drawPrimes(canvas, box, x, baselineY)
+
+            is MathBox.TaggedBox -> {
+                drawRecursive(canvas, box.body, x, baselineY)
+                drawRecursive(canvas, box.tag, x + box.body.width + box.gap, baselineY)
+            }
+        }
+    }
+
+    private fun drawPrimes(canvas: Canvas, box: MathBox.PrimeBox, x: Float, baselineY: Float) {
+        val h = box.ascent
+        val safeCount = box.count.coerceAtLeast(1)
+        val singleW = max(h * 0.50f, box.strokeWidth * 2.2f)
+        val gap = box.gap
+        val topW = singleW * 0.52f
+        val tiltX = singleW - topW
+        val tipR = max(topW * 0.18f, box.strokeWidth * 0.30f)
+        val topY = baselineY - h
+        val bottomY = baselineY
+
+        for (i in 0 until safeCount) {
+            val leftEdge = x + i * (singleW + gap)
+            val topLeftX = leftEdge + tiltX
+            val topRightX = topLeftX + topW
+            val topCenterX = (topLeftX + topRightX) * 0.5f
+            val tipX = leftEdge + tipR
+
+            vectorPath.reset()
+            vectorPath.moveTo(tipX - tipR * 0.65f, bottomY)
+            vectorPath.cubicTo(
+                leftEdge + tiltX * 0.35f,
+                bottomY - h * 0.38f,
+                topLeftX - topW * 0.08f,
+                topY + h * 0.32f,
+                topLeftX,
+                topY + topW * 0.42f
+            )
+            vectorPath.quadTo(topCenterX, topY - topW * 0.18f, topRightX, topY + topW * 0.42f)
+            vectorPath.cubicTo(
+                topRightX - topW * 0.06f,
+                topY + h * 0.38f,
+                leftEdge + tiltX * 0.60f + tipR * 1.15f,
+                bottomY - h * 0.36f,
+                tipX + tipR * 0.65f,
+                bottomY
+            )
+            vectorPath.close()
+            canvas.drawPath(vectorPath, fillPaint)
         }
     }
 
@@ -154,14 +203,16 @@ internal class MathCanvasPainter {
 
         when (box.glyph) {
             "(" -> {
+                val ctrlX = (2f * (left + inset) - (right - inset))
                 vectorPath.moveTo(right - inset, top)
-                vectorPath.quadTo(left - box.width * 0.15f, midY, right - inset, bottom)
+                vectorPath.quadTo(ctrlX, midY, right - inset, bottom)
                 canvas.drawPath(vectorPath, strokePaint)
             }
 
             ")" -> {
+                val ctrlX = (2f * (right - inset) - (left + inset))
                 vectorPath.moveTo(left + inset, top)
-                vectorPath.quadTo(right + box.width * 0.15f, midY, left + inset, bottom)
+                vectorPath.quadTo(ctrlX, midY, left + inset, bottom)
                 canvas.drawPath(vectorPath, strokePaint)
             }
 
@@ -330,6 +381,18 @@ internal class MathCanvasPainter {
                 val sep = max(r * 2.2f, box.accentWidth * 0.20f)
                 canvas.drawCircle(axMidX - sep / 2f, axMidY, r, fillPaint)
                 canvas.drawCircle(axMidX + sep / 2f, axMidY, r, fillPaint)
+            }
+
+            AccentKind.DDDOT -> {
+                val r = max(box.strokeWidth * 0.80f, box.accentHeight * 0.34f)
+                val sep = max(r * 2.3f, box.accentWidth * 0.19f)
+                canvas.drawCircle(axMidX - sep, axMidY, r, fillPaint)
+                canvas.drawCircle(axMidX, axMidY, r, fillPaint)
+                canvas.drawCircle(axMidX + sep, axMidY, r, fillPaint)
+            }
+
+            AccentKind.CANCEL -> {
+                canvas.drawLine(axLeft, axBottom, axRight, axTop, strokePaint)
             }
 
             AccentKind.OVERBRACE -> drawHorizontalCurlyBrace(canvas, axLeft, axRight, axTop, axBottom, pointsUp = true)

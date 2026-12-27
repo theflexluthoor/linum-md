@@ -10,7 +10,6 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
-import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StrikethroughSpan
@@ -299,7 +298,8 @@ object MarkdownPdfExporter {
 
             renderPaginatedStaticLayout(
                 layout = layout,
-                originX = MarkdownPdfLayoutMath.MARGIN_H_PT
+                originX = MarkdownPdfLayoutMath.MARGIN_H_PT,
+                spans = block.spans
             )
             if (truncatedAtPageLimit) return
 
@@ -334,7 +334,8 @@ object MarkdownPdfExporter {
             )
             renderPaginatedStaticLayout(
                 layout = layout,
-                originX = MarkdownPdfLayoutMath.MARGIN_H_PT
+                originX = MarkdownPdfLayoutMath.MARGIN_H_PT,
+                spans = block.spans
             )
             cursorY += 6.5f
         }
@@ -359,6 +360,7 @@ object MarkdownPdfExporter {
             renderPaginatedStaticLayout(
                 layout = layout,
                 originX = MarkdownPdfLayoutMath.MARGIN_H_PT + indent,
+                spans = block.spans,
                 onSliceDrawn = { canvas, sliceTopY, sliceBottomY, _ ->
                     if (sliceBottomY <= sliceTopY + 2f) return@renderPaginatedStaticLayout
                     fillPaint.color = COLOR_ACCENT_PRINT
@@ -411,6 +413,7 @@ object MarkdownPdfExporter {
             renderPaginatedStaticLayout(
                 layout = layout,
                 originX = textOriginX,
+                spans = block.spans,
                 onSliceDrawn = { canvas, sliceTopY, _, isFirstSlice ->
                     if (!isFirstSlice) return@renderPaginatedStaticLayout
                     val baselineY = sliceTopY + firstLineRelBaseline
@@ -599,17 +602,29 @@ object MarkdownPdfExporter {
                         MarkdownPdfLayoutMath.MARGIN_H_PT + maxW,
                         MarkdownPdfLayoutMath.CONTENT_BOTTOM_PT
                     )
-                    translate(originX, topY)
-                    if (fitScale < 1.0f) {
-                        scale(fitScale, fitScale)
+                    val tagRightPad = 1.5f
+                    if (box is MathBox.TaggedBox &&
+                        fitScale == 1.0f &&
+                        maxW >= box.body.width + (box.tag.width + box.gap + tagRightPad) * 2f
+                    ) {
+                        val baselineY = topY + box.ascent
+                        val bodyOriginX = MarkdownPdfLayoutMath.MARGIN_H_PT + (maxW - box.body.width) / 2f
+                        val tagOriginX = MarkdownPdfLayoutMath.MARGIN_H_PT + maxW - box.tag.width - tagRightPad
+                        mathPainter.draw(this, box.body, bodyOriginX, baselineY, COLOR_INK_BLACK)
+                        mathPainter.draw(this, box.tag, tagOriginX, baselineY, COLOR_INK_BLACK)
+                    } else {
+                        translate(originX, topY)
+                        if (fitScale < 1.0f) {
+                            scale(fitScale, fitScale)
+                        }
+                        mathPainter.draw(
+                            canvas = this,
+                            box = box,
+                            originX = 0f,
+                            baselineY = box.ascent,
+                            inkColor = COLOR_INK_BLACK
+                        )
                     }
-                    mathPainter.draw(
-                        canvas = this,
-                        box = box,
-                        originX = 0f,
-                        baselineY = box.ascent,
-                        inkColor = COLOR_INK_BLACK
-                    )
                 }
                 cursorY = (topY + scaledH + verticalPad + 6f).coerceAtMost(MarkdownPdfLayoutMath.CONTENT_BOTTOM_PT)
                 return
@@ -831,6 +846,18 @@ object MarkdownPdfExporter {
                     canvas.withSave {
                         clipRect(x + 0.5f, topY + 0.5f, x + colW - 0.5f, bottomY - 0.5f)
                         translate(x + colPadH[c], topY + TABLE_CELL_PAD_V_PT - yOffsetInRow)
+                        if (!cell.isHeader) {
+                            InlineCodeBackgroundPainter.draw(
+                                canvas = this,
+                                layout = sl,
+                                spans = cell.spans,
+                                bgColor = COLOR_SURFACE_TINT,
+                                paint = fillPaint,
+                                rect = checkboxRect,
+                                visibleClipTop = yOffsetInRow - TABLE_CELL_PAD_V_PT,
+                                visibleClipBottom = yOffsetInRow - TABLE_CELL_PAD_V_PT + sliceHeight
+                            )
+                        }
                         sl.draw(this)
                     }
                 }
@@ -853,6 +880,7 @@ object MarkdownPdfExporter {
         private fun renderPaginatedStaticLayout(
             layout: StaticLayout,
             originX: Float,
+            spans: List<InlineSpan> = emptyList(),
             onSliceDrawn: ((canvas: Canvas, sliceTopY: Float, sliceBottomY: Float, isFirstSlice: Boolean) -> Unit)? =
                 null
         ) {
@@ -883,6 +911,16 @@ object MarkdownPdfExporter {
                 canvas.withSave {
                     translate(originX, sliceTopY - clipTop)
                     clipRect(-2f, clipTop, layout.width.toFloat() + 2f, clipTop + sliceH)
+                    InlineCodeBackgroundPainter.draw(
+                        canvas = this,
+                        layout = layout,
+                        spans = spans,
+                        bgColor = COLOR_SURFACE_TINT,
+                        paint = fillPaint,
+                        rect = checkboxRect,
+                        visibleClipTop = clipTop,
+                        visibleClipBottom = clipTop + sliceH
+                    )
                     layout.draw(this)
                 }
                 onSliceDrawn?.invoke(canvas, sliceTopY, sliceBottomY, idx == 0)
@@ -933,12 +971,6 @@ object MarkdownPdfExporter {
                         builder.setSpan(TypefaceSpan("monospace"), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                         builder.setSpan(
                             RelativeSizeSpan(INLINE_CODE_SIZE_MULT),
-                            start,
-                            end,
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                        )
-                        builder.setSpan(
-                            BackgroundColorSpan(COLOR_SURFACE_TINT),
                             start,
                             end,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE

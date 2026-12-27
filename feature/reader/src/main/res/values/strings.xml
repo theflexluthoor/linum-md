@@ -6,6 +6,7 @@
   <string name="reader_table_summary">Table with %1$d rows and %2$d columns. %3$s</string>
   <string name="reader_table_truncated">Showing first %1$d of %2$d rows for smooth reading.</string>
   <string name="reader_math_formula_cd">Mathematical formula: %1$s</string>
+  <string name="reader_copy_latex_action">Copy LaTeX source</string>
   <string name="reader_zoom_percent">%1$d%%</string>
   <string name="reader_zoom_default_cd">Zoom: %1$d percent</string>
   <string name="reader_zoom_reset_cd">Zoom: %1$d percent. Tap to reset to 100 percent.</string>

@@ -52,6 +52,7 @@ internal class StaticTextBlockView(
     }
     private val checkboxRect = RectF()
     private val checkboxHitRect = RectF()
+    private val inlineCodeBgRect = RectF()
     private val touchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
     private val customActionIds = ArrayList<Int>()
 
@@ -299,6 +300,14 @@ internal class StaticTextBlockView(
         }
 
         canvas.withTranslation(textOriginXPx, textOriginYPx) {
+            InlineCodeBackgroundPainter.draw(
+                canvas = this,
+                layout = layout,
+                spans = activeSpans,
+                bgColor = palette.docCodeBackground,
+                paint = decorationPaint,
+                rect = inlineCodeBgRect
+            )
             layout.draw(this)
         }
 

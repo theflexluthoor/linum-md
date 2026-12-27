@@ -49,6 +49,8 @@ interface ReaderCallbacks {
     fun onTaskToggled(blockIndex: Int, item: RenderBlock.ListItem, newChecked: Boolean) {}
     fun onCodeBlockCopied(code: String) {}
     fun onCodeBlockCopyFailed() {}
+    fun onLatexCopied(latex: String) {}
+    fun onLatexCopyFailed() {}
 }
 
 /**
@@ -68,7 +70,8 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
         palette = palette,
         onLinkTapped = ::handleLinkTapped,
         onTaskToggled = ::handleTaskToggled,
-        onCopyCode = ::handleCopyCode
+        onCopyCode = ::handleCopyCode,
+        onCopyLatex = ::handleCopyLatex
     )
     private val pinchStateMachine = PinchZoomStateMachine()
     private val accessibilityManager: AccessibilityManager? =
@@ -710,23 +713,42 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
         callbacks.onTaskToggled(blockIndex, item, newChecked)
     }
 
-    private fun handleCopyCode(code: String): Boolean {
-        if (code.isEmpty() || code.length > MAX_CLIPBOARD_CHARS) {
-            callbacks.onCodeBlockCopyFailed()
+    private fun handleCopyCode(code: String): Boolean = copyTextToClipboard(
+        text = code,
+        label = CLIP_LABEL_CODE,
+        onSuccess = { callbacks.onCodeBlockCopied(code) },
+        onFailure = { callbacks.onCodeBlockCopyFailed() }
+    )
+
+    private fun handleCopyLatex(latex: String): Boolean = copyTextToClipboard(
+        text = latex,
+        label = CLIP_LABEL_LATEX,
+        onSuccess = { callbacks.onLatexCopied(latex) },
+        onFailure = { callbacks.onLatexCopyFailed() }
+    )
+
+    private fun copyTextToClipboard(
+        text: String,
+        label: String,
+        onSuccess: () -> Unit,
+        onFailure: () -> Unit
+    ): Boolean {
+        if (text.isEmpty() || text.length > MAX_CLIPBOARD_CHARS) {
+            onFailure()
             return false
         }
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             ?: run {
-                callbacks.onCodeBlockCopyFailed()
+                onFailure()
                 return false
             }
         return try {
-            clipboard.setPrimaryClip(ClipData.newPlainText(CLIP_LABEL_CODE, code))
-            callbacks.onCodeBlockCopied(code)
+            clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+            onSuccess()
             true
         } catch (_: RuntimeException) {
             // Guards Binder TransactionTooLargeException and managed-profile SecurityException.
-            callbacks.onCodeBlockCopyFailed()
+            onFailure()
             false
         }
     }
@@ -945,5 +967,6 @@ class ReaderHostView(container: ViewGroup, private val callbacks: ReaderCallback
         const val MAX_PRE_DRAW_PASSES: Int = 2
         const val MAX_CLIPBOARD_CHARS: Int = 250_000
         const val CLIP_LABEL_CODE: String = "Linum MD Code"
+        const val CLIP_LABEL_LATEX: String = "Linum MD LaTeX"
     }
 }

@@ -246,4 +246,177 @@ class MathLayoutEngineTest {
         assertTrue(nanBox.width.isFinite() && nanBox.width > 0f)
         assertTrue(nanBox.height.isFinite() && nanBox.height > 0f)
     }
+
+    @Test
+    fun vectorPrimesStayFullScaleAlongsideSuperscriptsAndDoNotAffectAsciiQuotes() {
+        val yPrime = MathNode.Scripts(
+            base = MathNode.Atom("y", MathTextStyle.ITALIC),
+            sub = null,
+            sup = MathNode.Atom("′", MathTextStyle.NORMAL),
+            limits = false
+        )
+        val group = MathLayoutEngine.layout(yPrime, 20f, false, deterministicMeasurer) as MathBox.Group
+        val primePlaced = group.children[1]
+        assertTrue(primePlaced.box is MathBox.PrimeBox)
+        val primeBox = primePlaced.box as MathBox.PrimeBox
+        assertEquals(1, primeBox.count)
+        assertTrue("Prime height should scale with base font (not double-shrunk)", primeBox.ascent >= 7.0f)
+
+        // y'^2 keeps full-size prime followed by normal scaled superscript '2'.
+        val yPrimeSq = MathNode.Scripts(
+            base = MathNode.Atom("y", MathTextStyle.ITALIC),
+            sub = null,
+            sup = MathNode.Row(
+                listOf(
+                    MathNode.Atom("′", MathTextStyle.NORMAL),
+                    MathNode.Atom("2", MathTextStyle.NORMAL)
+                )
+            ),
+            limits = false
+        )
+        val sqGroup = MathLayoutEngine.layout(yPrimeSq, 20f, false, deterministicMeasurer) as MathBox.Group
+        val supGroup = sqGroup.children[1].box as MathBox.Group
+        val leadingPrime = supGroup.children[0].box as MathBox.PrimeBox
+        val trailingTwo = supGroup.children[1].box as MathBox.TextRun
+        assertEquals(1, leadingPrime.count)
+        assertEquals("2", trailingTwo.text)
+        assertTrue(trailingTwo.fontSize < 20f)
+
+        // Consecutive `\prime\prime` atoms in `y^{\prime\prime}` merge into a single PrimeBox(count = 2).
+        val multiPrime = MathNode.Scripts(
+            base = MathNode.Atom("y", MathTextStyle.ITALIC),
+            sub = null,
+            sup = MathNode.Row(
+                listOf(
+                    MathNode.Atom("′", MathTextStyle.NORMAL),
+                    MathNode.Atom("′", MathTextStyle.NORMAL)
+                )
+            ),
+            limits = false
+        )
+        val mpGroup = MathLayoutEngine.layout(multiPrime, 20f, false, deterministicMeasurer) as MathBox.Group
+        val mpBox = mpGroup.children[1].box as MathBox.PrimeBox
+        assertEquals(2, mpBox.count)
+
+        // ASCII straight quote inside `\text{'a'}` stays a plain TextRun, never a PrimeBox.
+        val quoted = MathLayoutEngine.layout(
+            MathNode.Atom("'a'", MathTextStyle.NORMAL),
+            20f,
+            false,
+            deterministicMeasurer
+        )
+        assertTrue(quoted is MathBox.TextRun)
+    }
+
+    @Test
+    fun dddotCancelAndTaggedProduceExpectedGeometry() {
+        val base = MathNode.Atom("x", MathTextStyle.ITALIC)
+        val baseBox = MathLayoutEngine.layout(base, 20f, false, deterministicMeasurer)
+        val dddotBox = MathLayoutEngine.layout(
+            MathNode.Accent(AccentKind.DDDOT, base),
+            20f,
+            false,
+            deterministicMeasurer
+        )
+        val cancelBox = MathLayoutEngine.layout(
+            MathNode.Accent(AccentKind.CANCEL, base),
+            20f,
+            false,
+            deterministicMeasurer
+        )
+        assertTrue(dddotBox.ascent > baseBox.ascent)
+        assertTrue(cancelBox.width > baseBox.width)
+        assertTrue(cancelBox.height > baseBox.height)
+
+        val tagged = MathLayoutEngine.layout(
+            MathNode.Tagged(
+                body = MathNode.Atom("E=mc²", MathTextStyle.NORMAL),
+                tag = MathNode.Atom("1", MathTextStyle.NORMAL),
+                starred = false
+            ),
+            20f,
+            true,
+            deterministicMeasurer
+        ) as MathBox.TaggedBox
+        assertTrue(tagged.width > tagged.body.width + tagged.tag.width)
+        val tagGroup = tagged.tag as MathBox.Group
+        assertEquals(3, tagGroup.children.size) // '(' '1' ')'
+
+        val starred = MathLayoutEngine.layout(
+            MathNode.Tagged(
+                body = MathNode.Atom("E=mc²", MathTextStyle.NORMAL),
+                tag = MathNode.Atom("A", MathTextStyle.NORMAL),
+                starred = true
+            ),
+            20f,
+            true,
+            deterministicMeasurer
+        ) as MathBox.TaggedBox
+        assertTrue(starred.tag is MathBox.TextRun)
+    }
+
+    @Test
+    fun italicFunctionBeforeTallDelimiterAddsOverhangClearanceAndFracBinaryOpsGetCompactSpacing() {
+        val fOfFrac = MathNode.Row(
+            listOf(
+                MathNode.Atom("f", MathTextStyle.ITALIC),
+                MathNode.Delimited(
+                    left = "(",
+                    right = ")",
+                    body = MathNode.Frac(
+                        numerator = MathNode.Row(
+                            listOf(
+                                MathNode.Atom("a", MathTextStyle.ITALIC),
+                                MathNode.Atom("+", MathTextStyle.BINARY_OP),
+                                MathNode.Atom("b", MathTextStyle.ITALIC)
+                            )
+                        ),
+                        denominator = MathNode.Atom("c", MathTextStyle.ITALIC),
+                        style = FracStyle.AUTO
+                    )
+                )
+            )
+        )
+        val group = MathLayoutEngine.layout(fOfFrac, 20f, true, deterministicMeasurer) as MathBox.Group
+        val fPlaced = group.children[0]
+        val delimPlaced = group.children[1]
+        assertTrue(
+            "Expected generous italic correction gap between italic 'f' and tall '('",
+            delimPlaced.x >= fPlaced.x + fPlaced.box.width + 4.0f
+        )
+
+        // Numerator `+` at scriptLevel == 1 receives compact non-zero spacing on both sides.
+        val delimGroup = delimPlaced.box as MathBox.Group
+        val fracGroup = delimGroup.children[1].box as MathBox.Group
+        val numGroup = fracGroup.children[0].box as MathBox.Group
+        val aPlaced = numGroup.children[0]
+        val plusPlaced = numGroup.children[1]
+        val bPlaced = numGroup.children[2]
+        assertTrue(plusPlaced.x > aPlaced.x + aPlaced.box.width)
+        assertTrue(bPlaced.x > plusPlaced.x + plusPlaced.box.width)
+
+        // Exact user regression: `f\!\left(\dfrac{a+b}{c}\right)` must NOT pull tall '(' into italic 'f'.
+        val fNegKern = MathNode.Row(
+            listOf(
+                MathNode.Atom("f", MathTextStyle.ITALIC),
+                MathNode.Space(widthEmHundredths = -17),
+                MathNode.Delimited(
+                    left = "(",
+                    right = ")",
+                    body = MathNode.Frac(
+                        numerator = MathNode.Atom("a", MathTextStyle.ITALIC),
+                        denominator = MathNode.Atom("c", MathTextStyle.ITALIC),
+                        style = FracStyle.DISPLAY
+                    )
+                )
+            )
+        )
+        val negGroup = MathLayoutEngine.layout(fNegKern, 20f, false, deterministicMeasurer) as MathBox.Group
+        val negF = negGroup.children[0]
+        val negDelim = negGroup.children[1]
+        assertTrue(
+            "Expected '\\!' not to collapse italic clearance between 'f' and tall '('",
+            negDelim.x >= negF.x + negF.box.width + 4.0f
+        )
+    }
 }

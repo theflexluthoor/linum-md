@@ -106,6 +106,24 @@ sealed interface MathBox {
         override val ascent: Float,
         override val descent: Float
     ) : MathBox
+
+    data class PrimeBox(
+        val count: Int,
+        val strokeWidth: Float,
+        val gap: Float,
+        override val width: Float,
+        override val ascent: Float,
+        override val descent: Float = 0f
+    ) : MathBox
+
+    data class TaggedBox(
+        val body: MathBox,
+        val tag: MathBox,
+        val gap: Float,
+        override val width: Float,
+        override val ascent: Float,
+        override val descent: Float
+    ) : MathBox
 }
 
 /**
@@ -125,6 +143,10 @@ object MathLayoutEngine {
     private const val THICK_SPACE_EM: Float = 0.28f
 
     private const val MAX_LAYOUT_DEPTH: Int = 40
+    private const val MAX_PRIME_COUNT: Int = 8
+    private const val PRIME_HEIGHT_EM: Float = 0.38f
+    private const val PRIME_GAP_EM: Float = 0.055f
+    private const val TAG_MIN_GAP_EM: Float = 1.2f
 
     private val INTEGRAL_GLYPHS: Set<String> = setOf("∫", "∬", "∭", "∮")
     private val SYMBOL_BIG_OPS: Set<String> = setOf("∑", "∏", "∐", "⋃", "⋂", "⋁", "⋀", "⨁", "⨂", "⨀", "⨄", "⨆")
@@ -174,7 +196,13 @@ object MathLayoutEngine {
             is MathNode.Atom -> {
                 val atomBox = layoutAtom(node.text, node.style, fontSize, measurer)
                 if (implicitLeadingBase && scriptLevel == 0) {
-                    val lead = leadingSpacing(node, prev = null, fontSize = fontSize, implicitLeadingBase = true)
+                    val lead = leadingSpacing(
+                        item = node,
+                        prev = null,
+                        fontSize = fontSize,
+                        implicitLeadingBase = true,
+                        spaceScale = 1.0f
+                    )
                     if (lead > 0f) {
                         MathBox.Group(
                             children = listOf(MathPlacedBox(x = lead, baselineYOffset = 0f, box = atomBox)),
@@ -222,6 +250,8 @@ object MathLayoutEngine {
 
             is MathNode.Matrix -> layoutMatrix(node, fontSize, minFontSize, isDisplay, scriptLevel, depth + 1, measurer)
 
+            is MathNode.Tagged -> layoutTagged(node, fontSize, minFontSize, isDisplay, scriptLevel, depth + 1, measurer)
+
             is MathNode.Fallback -> layoutAtom(node.raw, MathTextStyle.MONOSPACE, fontSize * 0.90f, measurer)
         }
     }
@@ -231,6 +261,10 @@ object MathLayoutEngine {
             val fallbackAscent = fontSize * 0.72f
             return MathBox.Empty(width = 0f, ascent = fallbackAscent, descent = fontSize * 0.18f)
         }
+        val primeCount = if (style == MathTextStyle.NORMAL) countPrimeChars(text) else null
+        if (primeCount != null) {
+            return buildPrimeBox(primeCount, fontSize)
+        }
         val m = measurer.measure(text, style, fontSize)
         return MathBox.TextRun(
             text = text,
@@ -239,6 +273,102 @@ object MathLayoutEngine {
             width = m.width.coerceAtLeast(0f),
             ascent = m.ascent.coerceAtLeast(0f),
             descent = m.descent.coerceAtLeast(0f)
+        )
+    }
+
+    private fun countPrimeChars(text: String): Int? {
+        if (text.isEmpty()) return null
+        var count = 0
+        for (ch in text) {
+            count += when (ch) {
+                '′' -> 1
+                '″' -> 2
+                '‴' -> 3
+                else -> return null
+            }
+        }
+        return count.coerceIn(1, MAX_PRIME_COUNT)
+    }
+
+    private fun extractLeadingPrimes(node: MathNode): Pair<Int, MathNode?>? = when (node) {
+        is MathNode.Atom -> {
+            if (node.style != MathTextStyle.NORMAL) {
+                null
+            } else {
+                countPrimeChars(node.text)?.let { it to null }
+            }
+        }
+
+        is MathNode.Row -> {
+            var totalCount = 0
+            var idx = 0
+            while (idx < node.items.size) {
+                val atom = node.items[idx] as? MathNode.Atom ?: break
+                if (atom.style != MathTextStyle.NORMAL) break
+                val c = countPrimeChars(atom.text) ?: break
+                totalCount += c
+                idx += 1
+            }
+            if (totalCount == 0) return null
+            val clamped = totalCount.coerceIn(1, MAX_PRIME_COUNT)
+            val rest = when (node.items.size - idx) {
+                0 -> null
+                1 -> node.items[idx]
+                else -> MathNode.Row(node.items.subList(idx, node.items.size))
+            }
+            clamped to rest
+        }
+
+        else -> null
+    }
+
+    private fun buildPrimeBox(count: Int, fontSize: Float): MathBox.PrimeBox {
+        val safeCount = count.coerceIn(1, MAX_PRIME_COUNT)
+        val primeH = fontSize * PRIME_HEIGHT_EM
+        val strokeW = max(fontSize * 0.06f, MIN_STROKE_WIDTH)
+        val singleW = max(primeH * 0.50f, strokeW * 2.2f)
+        val gap = fontSize * PRIME_GAP_EM
+        val totalW = safeCount * singleW + (safeCount - 1) * gap + fontSize * 0.02f
+        return MathBox.PrimeBox(
+            count = safeCount,
+            strokeWidth = strokeW,
+            gap = gap,
+            width = totalW,
+            ascent = primeH,
+            descent = 0f
+        )
+    }
+
+    private fun layoutTagged(
+        node: MathNode.Tagged,
+        fontSize: Float,
+        minFontSize: Float,
+        isDisplay: Boolean,
+        scriptLevel: Int,
+        depth: Int,
+        measurer: MathTextMeasurer
+    ): MathBox {
+        val bodyBox = layoutNode(node.body, fontSize, minFontSize, isDisplay, scriptLevel, depth, measurer)
+        val tagNode = if (node.starred) {
+            node.tag
+        } else {
+            MathNode.Row(
+                listOf(
+                    MathNode.Atom("(", MathTextStyle.NORMAL),
+                    node.tag,
+                    MathNode.Atom(")", MathTextStyle.NORMAL)
+                )
+            )
+        }
+        val tagBox = layoutNode(tagNode, fontSize, minFontSize, false, scriptLevel, depth, measurer)
+        val gap = fontSize * TAG_MIN_GAP_EM
+        return MathBox.TaggedBox(
+            body = bodyBox,
+            tag = tagBox,
+            gap = gap,
+            width = bodyBox.width + gap + tagBox.width,
+            ascent = max(bodyBox.ascent, tagBox.ascent),
+            descent = max(bodyBox.descent, tagBox.descent)
         )
     }
 
@@ -263,17 +393,39 @@ object MathLayoutEngine {
         var maxRight = 0f
         var maxAscent = 0f
         var maxDescent = 0f
-        val allowAutoSpaces = scriptLevel == 0
+        val spaceScale = when (scriptLevel) {
+            0 -> 1.0f
+            1 -> 0.50f
+            else -> 0f
+        }
+
+        var lastItalicItem: MathNode? = null
+        var lastItalicRightEdge = 0f
 
         for (i in items.indices) {
             val item = items[i]
             val prev = items.getOrNull(i - 1)
             val next = items.getOrNull(i + 1)
 
-            if (allowAutoSpaces) {
-                val leadSpace =
-                    leadingSpacing(item, prev, fontSize, implicitLeadingBase = i == 0 && implicitLeadingBase)
+            if (spaceScale > 0f) {
+                val leadSpace = leadingSpacing(
+                    item = item,
+                    prev = prev,
+                    fontSize = fontSize,
+                    implicitLeadingBase = i == 0 && implicitLeadingBase,
+                    spaceScale = spaceScale
+                )
                 cursorX = (cursorX + leadSpace).coerceAtLeast(0f)
+            }
+
+            // Ensure negative TeX kerning (`\!`) authored for Computer Modern fonts never pulls a
+            // delimiter into the overhanging ascender of a preceding italic letter (`f\!\left(`).
+            if (lastItalicItem != null && item !is MathNode.Space) {
+                val requiredGap = italicCorrectionBefore(lastItalicItem, item, fontSize)
+                if (requiredGap > 0f) {
+                    cursorX = max(cursorX, lastItalicRightEdge + requiredGap)
+                }
+                lastItalicItem = null
             }
 
             val childBox = layoutNode(item, fontSize, minFontSize, isDisplay, scriptLevel, depth, measurer)
@@ -285,11 +437,25 @@ object MathLayoutEngine {
                 if (cursorX > maxRight) maxRight = cursorX
                 if (childBox.ascent > maxAscent) maxAscent = childBox.ascent
                 if (childBox.descent > maxDescent) maxDescent = childBox.descent
+                if (item is MathNode.Atom &&
+                    (item.style == MathTextStyle.ITALIC || item.style == MathTextStyle.BOLD_ITALIC)
+                ) {
+                    lastItalicItem = item
+                    lastItalicRightEdge = cursorX
+                } else {
+                    lastItalicItem = null
+                }
             }
 
-            if (allowAutoSpaces && next != null) {
-                cursorX +=
-                    trailingSpacing(item, prev, next, fontSize, implicitLeadingBase = i == 0 && implicitLeadingBase)
+            if (spaceScale > 0f && next != null) {
+                cursorX += trailingSpacing(
+                    item = item,
+                    prev = prev,
+                    next = next,
+                    fontSize = fontSize,
+                    implicitLeadingBase = i == 0 && implicitLeadingBase,
+                    spaceScale = spaceScale
+                )
             }
         }
         return MathBox.Group(
@@ -300,13 +466,23 @@ object MathLayoutEngine {
         )
     }
 
-    private fun leadingSpacing(item: MathNode, prev: MathNode?, fontSize: Float, implicitLeadingBase: Boolean): Float {
+    private fun leadingSpacing(
+        item: MathNode,
+        prev: MathNode?,
+        fontSize: Float,
+        implicitLeadingBase: Boolean,
+        spaceScale: Float
+    ): Float {
         if (prev is MathNode.Space) return 0f
         if (prev == null && !implicitLeadingBase) return 0f
         val atom = unwrapSpacingAtom(item) ?: return 0f
         return when (atom.style) {
-            MathTextStyle.RELATION -> THICK_SPACE_EM * fontSize
-            MathTextStyle.BINARY_OP -> if (prev != null && isUnaryContext(prev)) 0f else MED_SPACE_EM * fontSize
+            MathTextStyle.RELATION -> THICK_SPACE_EM * spaceScale * fontSize
+
+            MathTextStyle.BINARY_OP -> {
+                if (prev != null && isUnaryContext(prev)) 0f else MED_SPACE_EM * spaceScale * fontSize
+            }
+
             else -> 0f
         }
     }
@@ -316,26 +492,29 @@ object MathLayoutEngine {
         prev: MathNode?,
         next: MathNode,
         fontSize: Float,
-        implicitLeadingBase: Boolean
+        implicitLeadingBase: Boolean,
+        spaceScale: Float
     ): Float {
         if (next is MathNode.Space) return 0f
         if (isCloseDelimiterAtom(next)) return 0f
-        if (isBigOpNode(item)) {
+        if (isBigOpNode(item) && spaceScale >= 1.0f) {
             return THIN_SPACE_EM * fontSize
         }
         val atom = unwrapSpacingAtom(item) ?: return 0f
         return when (atom.style) {
-            MathTextStyle.RELATION -> THICK_SPACE_EM * fontSize
+            MathTextStyle.RELATION -> THICK_SPACE_EM * spaceScale * fontSize
 
             MathTextStyle.BINARY_OP -> {
-                if (!implicitLeadingBase && isUnaryContext(prev)) 0f else MED_SPACE_EM * fontSize
+                if (!implicitLeadingBase && isUnaryContext(prev)) 0f else MED_SPACE_EM * spaceScale * fontSize
             }
 
-            MathTextStyle.PUNCTUATION -> THIN_SPACE_EM * fontSize
+            MathTextStyle.PUNCTUATION -> if (spaceScale >= 1.0f) THIN_SPACE_EM * fontSize else 0f
 
             MathTextStyle.NORMAL -> {
                 // Thin space after upright multi-letter function names like `sin x` or `log n`.
-                if (atom.text.length >= 2 && atom.text.all { it.isLetter() || it == ' ' } &&
+                if (spaceScale >= 1.0f &&
+                    atom.text.length >= 2 &&
+                    atom.text.all { it.isLetter() || it == ' ' } &&
                     !isOpenDelimiterAtom(next)
                 ) {
                     THIN_SPACE_EM * fontSize
@@ -345,6 +524,31 @@ object MathLayoutEngine {
             }
 
             else -> 0f
+        }
+    }
+
+    /**
+     * Adds TeX-style right overhang clearance after slanted serif italic letters (especially `f`,
+     * whose hooked top ascender projects well past `TextPaint.measureText()` advance width) before
+     * tall delimiters (`\left(...\right)`), plain `(`, `[`, or closing delimiters.
+     */
+    private fun italicCorrectionBefore(item: MathNode, next: MathNode, fontSize: Float): Float {
+        if (item !is MathNode.Atom) return 0f
+        if (item.style != MathTextStyle.ITALIC && item.style != MathTextStyle.BOLD_ITALIC) return 0f
+        val lastCh = item.text.lastOrNull() ?: return 0f
+        val isBeforeDelimiter = next is MathNode.Delimited || isOpenDelimiterAtom(next) || isCloseDelimiterAtom(next)
+        if (!isBeforeDelimiter) return 0f
+        return when (lastCh) {
+            'f' -> if (next is MathNode.Delimited) 0.24f * fontSize else 0.14f * fontSize
+
+            'd', 'j', 'y', 'g', 'F', 'P', 'T', 'V', 'W', 'Y' -> if (next is MathNode.Delimited) {
+                0.12f * fontSize
+            } else {
+                0.06f *
+                    fontSize
+            }
+
+            else -> if (next is MathNode.Delimited) 0.08f * fontSize else 0f
         }
     }
 
@@ -500,7 +704,29 @@ object MathLayoutEngine {
         val scriptSize = (fontSize * scriptScale).coerceAtLeast(minFontSize)
 
         val subBox = node.sub?.let { layoutNode(it, scriptSize, minFontSize, false, nextLevel, depth, measurer) }
-        val supBox = node.sup?.let { layoutNode(it, scriptSize, minFontSize, false, nextLevel, depth, measurer) }
+        val primeExtraction = node.sup?.let(::extractLeadingPrimes)
+        val supBox: MathBox? = if (primeExtraction != null) {
+            val (primeCount, restSup) = primeExtraction
+            val primeBox = buildPrimeBox(primeCount, fontSize)
+            if (restSup == null) {
+                primeBox
+            } else {
+                val restBox = layoutNode(restSup, scriptSize, minFontSize, false, nextLevel, depth, measurer)
+                val joinGap = fontSize * 0.04f
+                val totalSupW = primeBox.width + joinGap + restBox.width
+                MathBox.Group(
+                    children = listOf(
+                        MathPlacedBox(x = 0f, baselineYOffset = 0f, box = primeBox),
+                        MathPlacedBox(x = primeBox.width + joinGap, baselineYOffset = 0f, box = restBox)
+                    ),
+                    width = totalSupW,
+                    ascent = max(primeBox.ascent, restBox.ascent),
+                    descent = max(primeBox.descent, restBox.descent)
+                )
+            }
+        } else {
+            node.sup?.let { layoutNode(it, scriptSize, minFontSize, false, nextLevel, depth, measurer) }
+        }
 
         val baseNode = node.base
         val forceStacked = baseNode is MathNode.Accent &&
@@ -511,7 +737,11 @@ object MathLayoutEngine {
 
         val scriptX = baseBox.width + fontSize * 0.04f
         var supBaselineY = supBox?.let {
-            -max(fontSize * 0.42f, baseBox.ascent - fontSize * 0.36f)
+            if (primeExtraction != null) {
+                -max(fontSize * 0.36f, baseBox.ascent - fontSize * 0.24f)
+            } else {
+                -max(fontSize * 0.42f, baseBox.ascent - fontSize * 0.36f)
+            }
         } ?: 0f
         var subBaselineY = subBox?.let {
             max(fontSize * 0.24f, baseBox.descent + it.ascent * 0.18f - fontSize * 0.10f)
@@ -650,6 +880,7 @@ object MathLayoutEngine {
         var maxDescent = bodyBox.descent
 
         if (left.isNotEmpty()) {
+            if (isTall) x += fontSize * 0.05f
             val lBox = buildDelimiterBox(left, delimAscent, delimDescent, isTall, fontSize, measurer)
             children.add(MathPlacedBox(x = x, baselineYOffset = 0f, box = lBox))
             x += lBox.width + fontSize * 0.06f
@@ -664,7 +895,7 @@ object MathLayoutEngine {
             x += fontSize * 0.06f
             val rBox = buildDelimiterBox(right, delimAscent, delimDescent, isTall, fontSize, measurer)
             children.add(MathPlacedBox(x = x, baselineYOffset = 0f, box = rBox))
-            x += rBox.width
+            x += rBox.width + if (isTall) fontSize * 0.05f else 0f
             maxAscent = max(maxAscent, rBox.ascent)
             maxDescent = max(maxDescent, rBox.descent)
         }
@@ -745,8 +976,32 @@ object MathLayoutEngine {
             )
         }
 
+        if (node.kind == AccentKind.CANCEL) {
+            val padH = fontSize * 0.08f
+            val padV = fontSize * 0.04f
+            val totalW = body.width + padH * 2f
+            val ascent = body.ascent + padV
+            val descent = body.descent + padV
+            val inset = strokeW * 0.5f
+            return MathBox.AccentBox(
+                kind = AccentKind.CANCEL,
+                body = MathPlacedBox(x = padH, baselineYOffset = 0f, box = body),
+                accentLeftX = inset,
+                accentWidth = (totalW - strokeW).coerceAtLeast(1f),
+                accentTopOffset = -ascent + inset,
+                accentHeight = (ascent + descent - strokeW).coerceAtLeast(1f),
+                strokeWidth = strokeW,
+                width = totalW,
+                ascent = ascent,
+                descent = descent
+            )
+        }
+
         val gap = fontSize * 0.12f
-        val accentW = max(body.width, fontSize * 0.42f)
+        val accentW = when (node.kind) {
+            AccentKind.DDDOT -> max(body.width, fontSize * 0.56f)
+            else -> max(body.width, fontSize * 0.42f)
+        }
         val bodyX = (accentW - body.width) / 2f
 
         return when (node.kind) {
@@ -787,7 +1042,7 @@ object MathLayoutEngine {
             else -> {
                 val accH = when (node.kind) {
                     AccentKind.BAR -> strokeW
-                    AccentKind.DOT, AccentKind.DDOT -> fontSize * 0.14f
+                    AccentKind.DOT, AccentKind.DDOT, AccentKind.DDDOT -> fontSize * 0.14f
                     AccentKind.VEC -> fontSize * 0.20f
                     AccentKind.HAT, AccentKind.TILDE -> fontSize * 0.18f
                     AccentKind.OVERBRACE -> fontSize * 0.24f

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
@@ -171,6 +172,7 @@ internal class TableBlockView(
             style = Paint.Style.FILL
             color = palette.docCodeBackground
         }
+        private val inlineCodeBgRect = RectF()
         private val cellPadH = palette.dp(12f)
         private val cellPadV = palette.dp(8f)
         private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -286,6 +288,16 @@ internal class TableBlockView(
                         canvas.withSave {
                             clipRect(x, y, x + colW, y + rowH)
                             translate(x + cellPadH, y + cellPadV)
+                            if (cell != null && !cell.isHeader) {
+                                InlineCodeBackgroundPainter.draw(
+                                    canvas = this,
+                                    layout = cellLayout,
+                                    spans = cell.spans,
+                                    bgColor = palette.docCodeBackground,
+                                    paint = fillPaint,
+                                    rect = inlineCodeBgRect
+                                )
+                            }
                             cellLayout.draw(this)
                         }
                     }

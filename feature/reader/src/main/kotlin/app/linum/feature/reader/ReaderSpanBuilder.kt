@@ -80,12 +80,6 @@ internal object ReaderSpanBuilder {
                         end,
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
-                    builder.setSpan(
-                        BackgroundColorSpan(palette.docCodeBackground),
-                        start,
-                        end,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
                 }
 
                 InlineStyle.LINK -> {

@@ -44,6 +44,7 @@ object BinaryRenderBlockDecoder {
     private const val MATH_TAG_ACCENT: Int = 9
     private const val MATH_TAG_MATRIX: Int = 10
     private const val MATH_TAG_FALLBACK: Int = 11
+    private const val MATH_TAG_TAGGED: Int = 12
 
     private const val MATH_SCRIPTS_HAS_SUB: Int = 0b0001
     private const val MATH_SCRIPTS_HAS_SUP: Int = 0b0010
@@ -373,6 +374,16 @@ object BinaryRenderBlockDecoder {
             }
 
             MATH_TAG_FALLBACK -> MathNode.Fallback(raw = reader.readUtf8String())
+
+            MATH_TAG_TAGGED -> {
+                val starredByte = reader.readU8()
+                require(starredByte == 0 || starredByte == 1) {
+                    "Math Tagged starred must be 0 or 1, got $starredByte"
+                }
+                val body = decodeMathNodeRecursive(reader, depth + 1, nodeCounter)
+                val tag = decodeMathNodeRecursive(reader, depth + 1, nodeCounter)
+                MathNode.Tagged(body = body, tag = tag, starred = starredByte == 1)
+            }
 
             else -> throw IllegalArgumentException("Unknown math AST node tag: $tag")
         }

@@ -50,7 +50,9 @@ enum class AccentKind(val wireTag: Int) {
     DDOT(7),
     OVERBRACE(8),
     UNDERBRACE(9),
-    BOXED(10)
+    BOXED(10),
+    DDDOT(11),
+    CANCEL(12)
     ;
 
     companion object {
@@ -105,4 +107,6 @@ sealed interface MathNode {
     data class Matrix(val kind: MatrixKind, val rows: List<List<MathNode>>) : MathNode
 
     data class Fallback(val raw: String) : MathNode
+
+    data class Tagged(val body: MathNode, val tag: MathNode, val starred: Boolean) : MathNode
 }
