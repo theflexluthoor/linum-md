@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] – 2026-12-27
+
+### Added
+
+- Support for `\(...\)` inline and `\[...\]` display LaTeX math delimiters in `linum-parser` (linear-time, code/comment/link-safe pre-pass preserving exact line anchors) and `linum-highlight` (including multi-line `LineState::InBracketMathBlock`).
+- Additional LaTeX math syntax across `linum-math`, `BinaryRenderBlockDecoder`, Skia Canvas, and vector A4 PDF export: `\dddot` triple derivative dots, `\cancel` diagonal cancellation slashes, `equation` / `equation*` environments, `\label` handling, and `\tag` / `\tag*` flush-right equation numbering.
+- Long-press copy of raw LaTeX source on display math blocks (`MathBlockView`) with haptic feedback and TalkBack long-click action support.
+
+### Fixed
+
+- Rendered mathematical primes (`'`, `''`, `'''`, `\prime`, `y^{\prime\prime}`, `y'^2`, `\mathbf{y'}`) as crisp, full-scale TeX-style vector wedges (`MathBox.PrimeBox`) independent of system font glyph metrics, leaving plain-text quotes and `\text{'...'}` completely untouched.
+- Fixed inline code background tint stretching across `StaticLayout`'s `1.55x` inter-line leading by drawing tight rounded pills aligned to font glyph metrics (`InlineCodeBackgroundPainter`) across Reader blocks, table cells, and vector A4 PDF exports.
+- Fixed tall stretched parentheses (`\left(\frac{...}{...}\right)`) colliding with preceding italic letters such as `f(` by keeping quadratic Bezier arcs strictly inside delimiter bounds, adding TeX-style italic overhang clearance before delimiters, and adding compact operator spacing inside fractions.
+
 ## [1.0.0] – 2026-12-26
 
 ### Added

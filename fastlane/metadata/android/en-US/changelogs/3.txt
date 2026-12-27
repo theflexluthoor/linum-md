@@ -1,0 +1,3 @@
+Linum MD v1.1.0:
+- Crisp full-scale vector primes for derivatives (y', y'', \prime, y'^2) on screen and in PDF, plus tight rounded inline-code pills that no longer stretch into line spacing.
+- Added \(...\) and \[...\] LaTeX delimiters in parser and editor highlighting, \dddot, \cancel, equation/equation*, \tag/\tag* numbering, and long-press copy of display LaTeX.

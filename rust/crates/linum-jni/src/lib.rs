@@ -750,7 +750,7 @@ mod tests {
 
     #[test]
     fn engine_version_is_non_empty() {
-        assert_eq!(engine_version(), "1.0.0");
+        assert_eq!(engine_version(), "1.1.0");
     }
 
     #[test]

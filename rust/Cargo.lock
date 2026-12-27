@@ -79,7 +79,7 @@ checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "linum-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ropey",
  "thiserror",
@@ -87,14 +87,14 @@ dependencies = [
 
 [[package]]
 name = "linum-highlight"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "linum-core",
 ]
 
 [[package]]
 name = "linum-jni"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "jni",
  "linum-core",
@@ -104,11 +104,11 @@ dependencies = [
 
 [[package]]
 name = "linum-math"
-version = "1.0.0"
+version = "1.1.0"
 
 [[package]]
 name = "linum-parser"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "linum-core",
  "linum-math",
