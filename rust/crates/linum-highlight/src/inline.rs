@@ -182,8 +182,8 @@ struct InlineScanner<'a, S: SpanSink> {
     /// Lazily computed `O(n)` matching `)` offsets keyed by the `(` offset of `](` link openers.
     link_parens: Option<HashMap<usize, usize>>,
     exhausted_delim: [bool; 5],
-    exhausted_inline_math: bool,
-    exhausted_display_math: bool,
+    /// `[inline $, display $$, inline \(...\), inline \[...\]]` exhaustion flags for `O(n)` scanning.
+    exhausted_math: [bool; 4],
 }
 
 impl<'a, S: SpanSink> InlineScanner<'a, S> {
@@ -208,8 +208,7 @@ impl<'a, S: SpanSink> InlineScanner<'a, S> {
             backticks,
             link_parens: None,
             exhausted_delim: [false; 5],
-            exhausted_inline_math: false,
-            exhausted_display_math: false,
+            exhausted_math: [false; 4],
         }
     }
 
@@ -227,7 +226,7 @@ impl<'a, S: SpanSink> InlineScanner<'a, S> {
         let b = self.bytes[self.byte_pos];
         match b {
             b'\\' => {
-                if !self.try_escape() {
+                if !self.try_paren_or_bracket_math() && !self.try_escape() {
                     self.advance_one_char();
                 }
             }
@@ -269,6 +268,35 @@ impl<'a, S: SpanSink> InlineScanner<'a, S> {
         None
     }
 
+    fn try_paren_or_bracket_math(&mut self) -> bool {
+        let start = self.byte_pos;
+        let Some(&next) = self.bytes.get(start + 1) else {
+            return false;
+        };
+        let (close_byte, slot_idx) = match next {
+            b'(' => (b')', 2),
+            b'[' => (b']', 3),
+            _ => return false,
+        };
+        if self.exhausted_math[slot_idx] {
+            return false;
+        }
+        let content_start = start + 2;
+        let Some(close_pos) =
+            find_closing_backslash_delim(self.bytes, &self.backticks, content_start, close_byte)
+        else {
+            self.exhausted_math[slot_idx] = true;
+            return false;
+        };
+        if close_pos == content_start {
+            return false;
+        }
+        self.emit_token_bytes(2, TokenKind::MathDelimiter);
+        self.emit_token_bytes(close_pos - content_start, TokenKind::MathContent);
+        self.emit_token_bytes(2, TokenKind::MathDelimiter);
+        true
+    }
+
     fn try_escape(&mut self) -> bool {
         if let Some(&next) = self.bytes.get(self.byte_pos + 1)
             && next.is_ascii_punctuation()
@@ -306,14 +334,14 @@ impl<'a, S: SpanSink> InlineScanner<'a, S> {
         let start = self.byte_pos;
         let run = count_same_byte(self.bytes, start, b'$');
         if run == 2 {
-            if self.exhausted_display_math {
+            if self.exhausted_math[1] {
                 return false;
             }
             let content_start = start + 2;
             let Some(close_pos) =
                 find_closing_double_dollar(self.bytes, &self.backticks, content_start)
             else {
-                self.exhausted_display_math = true;
+                self.exhausted_math[1] = true;
                 return false;
             };
             if close_pos == content_start {
@@ -325,12 +353,12 @@ impl<'a, S: SpanSink> InlineScanner<'a, S> {
             return true;
         }
         if run == 1 {
-            if self.exhausted_inline_math {
+            if self.exhausted_math[0] {
                 return false;
             }
             let content_start = start + 1;
             let Some(first_ch) = self.slice[content_start..].chars().next() else {
-                self.exhausted_inline_math = true;
+                self.exhausted_math[0] = true;
                 return false;
             };
             if first_ch.is_whitespace() || first_ch == '$' {
@@ -339,7 +367,7 @@ impl<'a, S: SpanSink> InlineScanner<'a, S> {
             let Some(close_pos) =
                 find_closing_single_dollar(self.slice, &self.backticks, content_start)
             else {
-                self.exhausted_inline_math = true;
+                self.exhausted_math[0] = true;
                 return false;
             };
             if close_pos == content_start {
@@ -634,6 +662,35 @@ fn find_closing_double_dollar(
                 }
             }
             b'$' if bytes[i + 1] == b'$' => return Some(i),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn find_closing_backslash_delim(
+    bytes: &[u8],
+    backticks: &BacktickIndex,
+    start: usize,
+    close_byte: u8,
+) -> Option<usize> {
+    let mut i = start;
+    while i + 1 < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                if bytes[i + 1] == close_byte {
+                    return Some(i);
+                }
+                i += 2;
+            }
+            b'`' => {
+                let run = count_same_byte(bytes, i, b'`');
+                if backticks.has_later(run, i) {
+                    i = skip_matching_backtick_run(bytes, i, run);
+                } else {
+                    i += run;
+                }
+            }
             _ => i += 1,
         }
     }

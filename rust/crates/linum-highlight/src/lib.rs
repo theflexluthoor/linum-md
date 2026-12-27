@@ -465,5 +465,48 @@ mod tests {
         assert_eq!(single_state, LineState::Normal);
         assert_eq!(single_spans.len(), 3);
         assert_eq!(single_spans[1].kind, TokenKind::MathContent);
+
+        // Inline `\(...\)` and `\[...\]` delimiters and multi-line `\[ ... \]` state tracking.
+        let paren_line = r"Slope \(y'\) and \[x^2\]";
+        let paren_spans = highlight_line(paren_line);
+        assert_strictly_ascending_non_overlapping(paren_line, &paren_spans);
+        assert_eq!(
+            paren_spans
+                .iter()
+                .filter(|s| s.kind == TokenKind::MathDelimiter)
+                .count(),
+            4
+        );
+        assert_eq!(
+            paren_spans
+                .iter()
+                .filter(|s| s.kind == TokenKind::MathContent)
+                .count(),
+            2
+        );
+
+        let (b0, bst0) = highlight_line_with_state(r"\[", LineState::Normal);
+        assert_eq!(bst0, LineState::InBracketMathBlock);
+        assert_eq!(b0[0].kind, TokenKind::MathDelimiter);
+        let (b1, bst1) = highlight_line_with_state(r"y' = 2x", bst0);
+        assert_eq!(bst1, LineState::InBracketMathBlock);
+        assert_eq!(b1[0].kind, TokenKind::MathContent);
+        let (b2, bst2) = highlight_line_with_state(r"\]", bst1);
+        assert_eq!(bst2, LineState::Normal);
+        assert_eq!(b2[0].kind, TokenKind::MathDelimiter);
+
+        // Blank line exits unclosed `InBracketMathBlock`, and escaped links do not open it.
+        assert_eq!(
+            scan_line_state("", LineState::InBracketMathBlock),
+            LineState::Normal
+        );
+        assert_eq!(
+            scan_line_state(r"\[Read docs](https://linum.app)", LineState::Normal),
+            LineState::Normal
+        );
+        assert_eq!(
+            scan_line_state(r"\[ `\]`", LineState::Normal),
+            LineState::InBracketMathBlock
+        );
     }
 }

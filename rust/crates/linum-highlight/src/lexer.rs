@@ -12,7 +12,11 @@ use crate::model::{FenceMarker, HighlightSpan, LineState, TokenKind};
 pub fn scan_line_state(line: &str, entry_state: LineState) -> LineState {
     let trimmed = line.trim_end_matches(['\r', '\n']);
     if trimmed.is_empty() {
-        return entry_state;
+        return if entry_state == LineState::InBracketMathBlock {
+            LineState::Normal
+        } else {
+            entry_state
+        };
     }
     match entry_state {
         LineState::InCodeFence { marker, len } => {
@@ -34,11 +38,19 @@ pub fn scan_line_state(line: &str, entry_state: LineState) -> LineState {
             }
             highlight_inside_math_block_into(trimmed, &mut NoopSink)
         }
+        LineState::InBracketMathBlock => {
+            if !trimmed.contains("\\]") {
+                return LineState::InBracketMathBlock;
+            }
+            highlight_inside_bracket_math_block_into(trimmed, &mut NoopSink)
+        }
         LineState::Normal => {
             if let Some((marker, len, _)) = parse_opening_fence(trimmed) {
                 return LineState::InCodeFence { marker, len };
             }
-            if parse_opening_math_block(trimmed).is_some() {
+            if parse_opening_math_block(trimmed).is_some()
+                || parse_opening_bracket_math_block(trimmed).is_some()
+            {
                 return highlight_normal_line_into(trimmed, &mut NoopSink);
             }
             // Fast path: `InHtmlComment` can only be entered if `"<!--"` occurs on this line.
@@ -75,7 +87,11 @@ pub(crate) fn highlight_line_into(
 ) -> LineState {
     let trimmed = line.trim_end_matches(['\r', '\n']);
     if trimmed.is_empty() {
-        return entry_state;
+        return if entry_state == LineState::InBracketMathBlock {
+            LineState::Normal
+        } else {
+            entry_state
+        };
     }
 
     let mut sink = VecSink(spans);
@@ -85,6 +101,9 @@ pub(crate) fn highlight_line_into(
         }
         LineState::InHtmlComment => highlight_inside_html_comment_into(trimmed, &mut sink),
         LineState::InMathBlock => highlight_inside_math_block_into(trimmed, &mut sink),
+        LineState::InBracketMathBlock => {
+            highlight_inside_bracket_math_block_into(trimmed, &mut sink)
+        }
         LineState::Normal => highlight_normal_line_into(trimmed, &mut sink),
     }
 }
@@ -156,6 +175,66 @@ fn highlight_inside_math_block_into<S: SpanSink>(trimmed: &str, sink: &mut S) ->
     LineState::InMathBlock
 }
 
+fn highlight_inside_bracket_math_block_into<S: SpanSink>(trimmed: &str, sink: &mut S) -> LineState {
+    if let Some(close_byte) = find_unescaped_close_bracket_math(trimmed) {
+        let after_delim_utf16 = if sink.is_collecting() {
+            let content_utf16 = trimmed[..close_byte].encode_utf16().count();
+            if content_utf16 > 0 {
+                sink.push(0, content_utf16, TokenKind::MathContent);
+            }
+            sink.push(content_utf16, content_utf16 + 2, TokenKind::MathDelimiter);
+            content_utf16 + 2
+        } else {
+            0
+        };
+        return scan_inline_spans(
+            &trimmed[close_byte + 2..],
+            after_delim_utf16,
+            false,
+            None,
+            sink,
+        );
+    }
+    if sink.is_collecting() {
+        let total_utf16 = trimmed.encode_utf16().count();
+        sink.push(0, total_utf16, TokenKind::MathContent);
+    }
+    LineState::InBracketMathBlock
+}
+
+fn highlight_opening_math_line_into<S: SpanSink>(
+    trimmed: &str,
+    leading: usize,
+    find_close: fn(&str) -> Option<usize>,
+    block_state: LineState,
+    sink: &mut S,
+) -> LineState {
+    let open_end = leading + 2;
+    if sink.is_collecting() {
+        sink.push(leading, open_end, TokenKind::MathDelimiter);
+    }
+    let rest = &trimmed[open_end..];
+    if let Some(rel_close) = find_close(rest) {
+        let after_close_utf16 = if sink.is_collecting() {
+            let inner_utf16 = rest[..rel_close].encode_utf16().count();
+            if inner_utf16 > 0 {
+                sink.push(open_end, open_end + inner_utf16, TokenKind::MathContent);
+            }
+            let close_utf16 = open_end + inner_utf16;
+            sink.push(close_utf16, close_utf16 + 2, TokenKind::MathDelimiter);
+            close_utf16 + 2
+        } else {
+            0
+        };
+        return scan_inline_spans(&rest[rel_close + 2..], after_close_utf16, false, None, sink);
+    }
+    if sink.is_collecting() && !rest.is_empty() {
+        let rest_utf16 = rest.encode_utf16().count();
+        sink.push(open_end, open_end + rest_utf16, TokenKind::MathContent);
+    }
+    block_state
+}
+
 fn highlight_normal_line_into<S: SpanSink>(trimmed: &str, sink: &mut S) -> LineState {
     if let Some((marker, len, fence_end)) = parse_opening_fence(trimmed) {
         if sink.is_collecting() {
@@ -167,30 +246,23 @@ fn highlight_normal_line_into<S: SpanSink>(trimmed: &str, sink: &mut S) -> LineS
     }
 
     if let Some(leading) = parse_opening_math_block(trimmed) {
-        let open_end = leading + 2;
-        if sink.is_collecting() {
-            sink.push(leading, open_end, TokenKind::MathDelimiter);
-        }
-        let rest = &trimmed[open_end..];
-        if let Some(rel_close) = find_unescaped_double_dollar(rest) {
-            let after_close_utf16 = if sink.is_collecting() {
-                let inner_utf16 = rest[..rel_close].encode_utf16().count();
-                if inner_utf16 > 0 {
-                    sink.push(open_end, open_end + inner_utf16, TokenKind::MathContent);
-                }
-                let close_utf16 = open_end + inner_utf16;
-                sink.push(close_utf16, close_utf16 + 2, TokenKind::MathDelimiter);
-                close_utf16 + 2
-            } else {
-                0
-            };
-            return scan_inline_spans(&rest[rel_close + 2..], after_close_utf16, false, None, sink);
-        }
-        if sink.is_collecting() && !rest.is_empty() {
-            let rest_utf16 = rest.encode_utf16().count();
-            sink.push(open_end, open_end + rest_utf16, TokenKind::MathContent);
-        }
-        return LineState::InMathBlock;
+        return highlight_opening_math_line_into(
+            trimmed,
+            leading,
+            find_unescaped_double_dollar,
+            LineState::InMathBlock,
+            sink,
+        );
+    }
+
+    if let Some(leading) = parse_opening_bracket_math_block(trimmed) {
+        return highlight_opening_math_line_into(
+            trimmed,
+            leading,
+            find_unescaped_close_bracket_math,
+            LineState::InBracketMathBlock,
+            sink,
+        );
     }
 
     let mut byte_pos = 0usize;
@@ -404,6 +476,61 @@ fn find_unescaped_double_dollar(text: &str) -> Option<usize> {
         match bytes[i] {
             b'\\' => i += 2,
             b'$' if bytes[i + 1] == b'$' => return Some(i),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn parse_opening_bracket_math_block(trimmed: &str) -> Option<usize> {
+    let leading = count_leading_spaces(trimmed);
+    if leading > 3 {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.get(leading) != Some(&b'\\') || bytes.get(leading + 1) != Some(&b'[') {
+        return None;
+    }
+    // Reject escaped Markdown links like `\[label](https://...)` from opening math blocks.
+    let rest = &trimmed[leading + 2..];
+    if rest.contains("](") && find_unescaped_close_bracket_math(rest).is_none() {
+        return None;
+    }
+    Some(leading)
+}
+
+fn find_unescaped_close_bracket_math(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'`' => {
+                let run = count_same_byte(bytes, i, b'`');
+                let mut j = i + run;
+                let mut matched = false;
+                while j < bytes.len() {
+                    if bytes[j] == b'`' {
+                        let close_run = count_same_byte(bytes, j, b'`');
+                        if close_run == run {
+                            i = j + close_run;
+                            matched = true;
+                            break;
+                        }
+                        j += close_run;
+                    } else {
+                        j += 1;
+                    }
+                }
+                if !matched {
+                    i += run;
+                }
+            }
+            b'\\' => {
+                if bytes.get(i + 1) == Some(&b']') {
+                    return Some(i);
+                }
+                i += 2;
+            }
             _ => i += 1,
         }
     }
