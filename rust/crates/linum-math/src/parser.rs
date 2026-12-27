@@ -29,7 +29,14 @@ pub fn parse_latex(input: &str) -> MathNode {
     }
 
     let mut parser = LatexParser::new(trimmed);
-    let node = parser.parse_sequence(StopCondition::Eof, 0);
+    let mut node = parser.parse_sequence(StopCondition::Eof, 0);
+    if let Some((tag_node, starred)) = parser.extracted_tag.take() {
+        node = MathNode::Tagged {
+            body: Box::new(node),
+            tag: Box::new(tag_node),
+            starred,
+        };
+    }
     if parser.exceeded_limits || !node.validate_bounds(MAX_AST_DEPTH, MAX_AST_NODES) {
         return MathNode::Fallback {
             raw: truncate_utf8(trimmed, MAX_FALLBACK_PREVIEW_BYTES).to_string(),
@@ -67,6 +74,7 @@ struct LatexParser<'a> {
     pos: usize,
     node_budget: usize,
     exceeded_limits: bool,
+    extracted_tag: Option<(MathNode, bool)>,
 }
 
 impl<'a> LatexParser<'a> {
@@ -77,6 +85,7 @@ impl<'a> LatexParser<'a> {
             pos: 0,
             node_budget: 0,
             exceeded_limits: false,
+            extracted_tag: None,
         }
     }
 
@@ -456,7 +465,7 @@ impl<'a> LatexParser<'a> {
 
             // --- Environments & ignored single-arg directives ---
             "begin" => return Some(self.parse_environment(depth + 1)),
-            "end" | "color" => {
+            "end" | "color" | "label" => {
                 let _ = self.read_raw_braced_group();
                 return Some(MathNode::Row(Vec::new()));
             }
@@ -587,6 +596,41 @@ impl<'a> LatexParser<'a> {
                     text: "\\not".to_string(),
                     style: MathTextStyle::Normal,
                 });
+            }
+
+            // --- Equation tag (`\tag{1}`, `\tag*{1}`) ---
+            "tag" => {
+                self.skip_ws_and_comments();
+                let starred = self.peek_byte() == Some(b'*');
+                if starred {
+                    self.pos += 1;
+                }
+                let raw_tag = self.read_raw_braced_group();
+                let trimmed_tag = raw_tag.trim();
+                if self.extracted_tag.is_none() && !trimmed_tag.is_empty() {
+                    let tag_node = if trimmed_tag.contains('\\')
+                        || trimmed_tag.contains('_')
+                        || trimmed_tag.contains('^')
+                    {
+                        let mut sub_parser = LatexParser::new(trimmed_tag);
+                        sub_parser.node_budget = self.node_budget;
+                        let parsed = sub_parser.parse_sequence(StopCondition::Eof, depth + 1);
+                        self.node_budget = sub_parser.node_budget;
+                        if sub_parser.exceeded_limits {
+                            self.exceeded_limits = true;
+                        }
+                        parsed
+                    } else {
+                        MathNode::Atom {
+                            text: trimmed_tag.to_string(),
+                            style: MathTextStyle::Normal,
+                        }
+                    };
+                    if !is_empty_node(&tag_node) {
+                        self.extracted_tag = Some((tag_node, starred));
+                    }
+                }
+                return Some(MathNode::Row(Vec::new()));
             }
 
             // --- Style directives & color commands (safely ignored/unwrapped for strict canvas) ---
@@ -932,7 +976,8 @@ fn apply_font_transform(node: &mut MathNode, transform: FontTransform) {
             if matches!(
                 style,
                 MathTextStyle::BinaryOp | MathTextStyle::Relation | MathTextStyle::Punctuation
-            ) {
+            ) || is_prime_only(text)
+            {
                 return;
             }
             match transform {
@@ -979,7 +1024,9 @@ fn apply_font_transform(node: &mut MathNode, transform: FontTransform) {
             }
             apply_font_transform(radicand, transform);
         }
-        MathNode::Delimited { body, .. } | MathNode::Accent { body, .. } => {
+        MathNode::Delimited { body, .. }
+        | MathNode::Accent { body, .. }
+        | MathNode::Tagged { body, .. } => {
             apply_font_transform(body, transform);
         }
         MathNode::Matrix { rows, .. } => {
@@ -991,6 +1038,10 @@ fn apply_font_transform(node: &mut MathNode, transform: FontTransform) {
         }
         MathNode::Space { .. } | MathNode::BigOp { .. } | MathNode::Fallback { .. } => {}
     }
+}
+
+fn is_prime_only(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|ch| matches!(ch, '′' | '″' | '‴'))
 }
 
 fn atom_node(text: &str, style: MathTextStyle) -> MathNode {

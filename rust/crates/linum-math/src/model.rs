@@ -115,6 +115,10 @@ pub enum AccentKind {
     Underbrace = 9,
     /// Rectangular frame box (`\boxed`).
     Boxed = 10,
+    /// Triple derivative dots (`\dddot`).
+    Dddot = 11,
+    /// Diagonal cancellation slash (`\cancel`).
+    Cancel = 12,
 }
 
 impl AccentKind {
@@ -131,6 +135,8 @@ impl AccentKind {
             8 => Some(Self::Overbrace),
             9 => Some(Self::Underbrace),
             10 => Some(Self::Boxed),
+            11 => Some(Self::Dddot),
+            12 => Some(Self::Cancel),
             _ => None,
         }
     }
@@ -257,6 +263,15 @@ pub enum MathNode {
         /// Bounded raw LaTeX text.
         raw: String,
     },
+    /// Equation tagged with a flush-right label (`\tag{1}` or raw `\tag*{1}`).
+    Tagged {
+        /// Main equation subtree.
+        body: Box<MathNode>,
+        /// Tag label subtree.
+        tag: Box<MathNode>,
+        /// When `true`, renders `tag` verbatim without automatic surrounding parentheses.
+        starred: bool,
+    },
 }
 
 impl MathNode {
@@ -313,6 +328,10 @@ impl MathNode {
             }
             Self::Delimited { body, .. } | Self::Accent { body, .. } => {
                 body.visit_bounds(depth + 1, max_depth, count, max_nodes)?;
+            }
+            Self::Tagged { body, tag, .. } => {
+                body.visit_bounds(depth + 1, max_depth, count, max_nodes)?;
+                tag.visit_bounds(depth + 1, max_depth, count, max_nodes)?;
             }
             Self::Matrix { rows, .. } => {
                 if rows.len() > MAX_MATRIX_ROWS {

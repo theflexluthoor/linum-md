@@ -274,6 +274,109 @@ fn degrades_gracefully_on_adversarial_depth_node_count_and_oversized_inputs() {
 }
 
 #[test]
+fn parses_dddot_cancel_equation_operatorname_star_and_tags() {
+    let dddot = roundtrip(r"\dddot{x}");
+    assert!(matches!(
+        dddot,
+        MathNode::Accent {
+            kind: AccentKind::Dddot,
+            ..
+        }
+    ));
+
+    let cancel = roundtrip(r"\cancel{x + 1}");
+    assert!(matches!(
+        cancel,
+        MathNode::Accent {
+            kind: AccentKind::Cancel,
+            ..
+        }
+    ));
+
+    let eq = roundtrip(r"\begin{equation} a + b = c \end{equation}");
+    assert!(matches!(
+        eq,
+        MathNode::Matrix {
+            kind: MatrixKind::Gathered,
+            ref rows,
+        } if rows.len() == 1
+    ));
+
+    let eq_star = roundtrip(r"\begin{equation*} y' = 2x \end{equation*}");
+    assert!(matches!(
+        eq_star,
+        MathNode::Matrix {
+            kind: MatrixKind::Gathered,
+            ref rows,
+        } if rows.len() == 1
+    ));
+
+    let op_star = roundtrip(r"\operatorname*{argmax}_x f(x)");
+    assert!(matches!(
+        op_star,
+        MathNode::Row(ref items)
+            if matches!(
+                &items[0],
+                MathNode::Scripts {
+                    base,
+                    limits: true,
+                    ..
+                } if matches!(**base, MathNode::BigOp { ref symbol, limits_in_display: true } if symbol == "argmax")
+            )
+    ));
+
+    let tagged = roundtrip(r"E = mc^2 \tag{1}");
+    assert!(matches!(
+        tagged,
+        MathNode::Tagged {
+            starred: false,
+            ref tag,
+            ..
+        } if **tag == MathNode::Atom { text: "1".to_string(), style: MathTextStyle::Normal }
+    ));
+
+    let tagged_star = roundtrip(r"E = mc^2 \tag*{A}");
+    assert!(matches!(
+        tagged_star,
+        MathNode::Tagged { starred: true, .. }
+    ));
+
+    // Empty `\tag{}` is ignored cleanly rather than producing empty parentheses.
+    let empty_tag = roundtrip(r"x = 1 \tag{}");
+    assert!(!matches!(empty_tag, MathNode::Tagged { .. }));
+
+    // Text-mode `\tag{Eq. 1}` preserves upright spaces and `\label` is skipped cleanly.
+    let text_tag = roundtrip(r"\begin{equation} E = mc^2 \label{eq:1} \tag{Eq. 1} \end{equation}");
+    assert!(matches!(
+        text_tag,
+        MathNode::Tagged {
+            starred: false,
+            ref tag,
+            ..
+        } if **tag == MathNode::Atom { text: "Eq. 1".to_string(), style: MathTextStyle::Normal }
+    ));
+
+    // Styled prime `\mathbf{y'}` preserves `MathTextStyle::Normal` on the prime atom.
+    let bold_prime = roundtrip(r"\mathbf{y'}");
+    assert!(matches!(
+        bold_prime,
+        MathNode::Scripts {
+            ref sup,
+            ..
+        } if matches!(sup.as_deref(), Some(MathNode::Atom { text, style: MathTextStyle::Normal }) if text == "′")
+    ));
+}
+
+#[test]
+fn codec_validates_tagged_starred_byte() {
+    // Codec rejects invalid starred byte for TAG_TAGGED (tag 12).
+    assert_eq!(
+        decode_math_node_slice(&[12, 2, 2, 1, 1, 0, 0, 0, b'x', 2, 1, 1, 0, 0, 0, b'1']),
+        Err(MathCodecError::InvalidField("tagged starred must be 0|1"))
+    );
+}
+
+#[test]
 fn codec_rejects_malformed_truncated_overdeep_and_overnode_payloads() {
     assert_eq!(
         decode_math_node_slice(&[]),

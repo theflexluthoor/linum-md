@@ -294,6 +294,8 @@ pub(crate) fn lookup_command(name: &str) -> Option<CommandEntry> {
         "tilde" | "widetilde" => Some(Accent(AccentKind::Tilde)),
         "dot" => Some(Accent(AccentKind::Dot)),
         "ddot" => Some(Accent(AccentKind::Ddot)),
+        "dddot" => Some(Accent(AccentKind::Dddot)),
+        "cancel" => Some(Accent(AccentKind::Cancel)),
         "overbrace" => Some(Accent(AccentKind::Overbrace)),
         "underbrace" => Some(Accent(AccentKind::Underbrace)),
         "boxed" => Some(Accent(AccentKind::Boxed)),
@@ -372,7 +374,7 @@ pub(crate) fn lookup_matrix_env(name: &str) -> Option<(MatrixKind, bool)> {
         "cases" | "dcases" | "rcases" => Some((MatrixKind::Cases, false)),
         "aligned" | "align" | "align*" | "split" | "eqnarray" | "eqnarray*" | "flalign"
         | "flalign*" => Some((MatrixKind::Aligned, false)),
-        "gathered" | "gather" | "gather*" | "multline" | "multline*" => {
+        "gathered" | "gather" | "gather*" | "multline" | "multline*" | "equation" | "equation*" => {
             Some((MatrixKind::Gathered, false))
         }
         _ => None,

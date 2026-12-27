@@ -21,6 +21,7 @@ const TAG_DELIMITED: u8 = 8;
 const TAG_ACCENT: u8 = 9;
 const TAG_MATRIX: u8 = 10;
 const TAG_FALLBACK: u8 = 11;
+const TAG_TAGGED: u8 = 12;
 
 const SCRIPTS_FLAG_HAS_SUB: u8 = 0b0001;
 const SCRIPTS_FLAG_HAS_SUP: u8 = 0b0010;
@@ -180,8 +181,25 @@ fn encode_recursive(
             out.push(TAG_FALLBACK);
             write_string(out, raw)?;
         }
+        MathNode::Tagged { body, tag, starred } => {
+            encode_tagged(out, body, tag, *starred, depth, node_count)?;
+        }
     }
     Ok(())
+}
+
+fn encode_tagged(
+    out: &mut Vec<u8>,
+    body: &MathNode,
+    tag: &MathNode,
+    starred: bool,
+    depth: usize,
+    node_count: &mut usize,
+) -> Result<(), MathCodecError> {
+    out.push(TAG_TAGGED);
+    out.push(u8::from(starred));
+    encode_recursive(out, body, depth + 1, node_count)?;
+    encode_recursive(out, tag, depth + 1, node_count)
 }
 
 fn encode_row(
@@ -312,35 +330,10 @@ fn decode_recursive(
                 width_em_hundredths: i16::from_le_bytes([raw[0], raw[1]]),
             })
         }
-        TAG_FRAC => {
-            let style_tag = reader.read_u8()?;
-            let style =
-                FracStyle::from_wire(style_tag).ok_or(MathCodecError::InvalidTag(style_tag))?;
-            let numerator = decode_recursive(reader, depth + 1, node_count)?;
-            let denominator = decode_recursive(reader, depth + 1, node_count)?;
-            Ok(MathNode::Frac {
-                numerator: Box::new(numerator),
-                denominator: Box::new(denominator),
-                style,
-            })
-        }
+        TAG_FRAC => decode_frac(reader, depth, node_count),
         TAG_SQRT => decode_sqrt(reader, depth, node_count),
         TAG_SCRIPTS => decode_scripts(reader, depth, node_count),
-        TAG_BIG_OP => {
-            let limits_in_display = match reader.read_u8()? {
-                0 => false,
-                1 => true,
-                _ => {
-                    return Err(MathCodecError::InvalidField(
-                        "big_op limits_in_display must be 0|1",
-                    ));
-                }
-            };
-            Ok(MathNode::BigOp {
-                symbol: reader.read_string()?,
-                limits_in_display,
-            })
-        }
+        TAG_BIG_OP => decode_big_op(reader),
         TAG_DELIMITED => {
             let left = reader.read_string()?;
             let right = reader.read_string()?;
@@ -365,8 +358,60 @@ fn decode_recursive(
         TAG_FALLBACK => Ok(MathNode::Fallback {
             raw: reader.read_string()?,
         }),
+        TAG_TAGGED => decode_tagged(reader, depth, node_count),
         other => Err(MathCodecError::InvalidTag(other)),
     }
+}
+
+fn decode_frac(
+    reader: &mut SliceReader<'_>,
+    depth: usize,
+    node_count: &mut usize,
+) -> Result<MathNode, MathCodecError> {
+    let style_tag = reader.read_u8()?;
+    let style = FracStyle::from_wire(style_tag).ok_or(MathCodecError::InvalidTag(style_tag))?;
+    let numerator = decode_recursive(reader, depth + 1, node_count)?;
+    let denominator = decode_recursive(reader, depth + 1, node_count)?;
+    Ok(MathNode::Frac {
+        numerator: Box::new(numerator),
+        denominator: Box::new(denominator),
+        style,
+    })
+}
+
+fn decode_big_op(reader: &mut SliceReader<'_>) -> Result<MathNode, MathCodecError> {
+    let limits_in_display = match reader.read_u8()? {
+        0 => false,
+        1 => true,
+        _ => {
+            return Err(MathCodecError::InvalidField(
+                "big_op limits_in_display must be 0|1",
+            ));
+        }
+    };
+    Ok(MathNode::BigOp {
+        symbol: reader.read_string()?,
+        limits_in_display,
+    })
+}
+
+fn decode_tagged(
+    reader: &mut SliceReader<'_>,
+    depth: usize,
+    node_count: &mut usize,
+) -> Result<MathNode, MathCodecError> {
+    let starred = match reader.read_u8()? {
+        0 => false,
+        1 => true,
+        _ => return Err(MathCodecError::InvalidField("tagged starred must be 0|1")),
+    };
+    let body = decode_recursive(reader, depth + 1, node_count)?;
+    let tag = decode_recursive(reader, depth + 1, node_count)?;
+    Ok(MathNode::Tagged {
+        body: Box::new(body),
+        tag: Box::new(tag),
+        starred,
+    })
 }
 
 fn decode_row(
